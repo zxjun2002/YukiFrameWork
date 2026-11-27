@@ -46,27 +46,35 @@ DLL 字节读取完成后由 `Assembly.Load` 加载成程序集。`DownloadDepen
 
 原 `Assets/Runtime/Resources` 预制体已迁至 `Assets/HotUpdateAssets/Prefabs`，GUID 不变。业务 UI 必须先使用 `await uiManager.OpenPanelAsync<AUIPanel>()`；已缓存界面可继续使用同步 `OpenPanel<T>()`。面板缓存持有 Addressables 句柄，在容器释放时关闭面板并释放句柄。
 
+## 打包窗口
+
+从 `Tool → 打包` 打开。窗口显示当前平台、后端和 Addressables 远程路径。
+
+- 在 **新主包** 页选择 Player 输出根目录，点「构建新主包」。窗口生成 DLL 和 AOT 元数据，等待 Unity 脚本编译和程序集重载，再构建 Addressables 和 IL2CPP Player。Player 放在输出根目录下按平台、版本和时间命名的子目录。
+- 在 **打热更包** 页选择当时归档的 `addressables_content_state.bin`。恢复该主包的基线后点「打热更包」。有代码改动时勾选「编译并检查补丁 DLL」。只改资源且已恢复对应 DLL 时可直接构建内容补丁。
+
+构建后可从窗口打开产物目录。按下面的流程归档基线并部署远程产物。需要重跑资源构建或单独检查 DLL 时，展开当前页的「单步构建」。
+
 ## 首次主包
 
 1. 在 HybridCLR Installer 中确认本机 IL2CPP 已安装；切换目标平台，并在 Player Settings 选择 IL2CPP。
 2. 在 Addressables Profiles 设置 Remote.BuildPath 和 Remote.LoadPath。初始开发地址是 `http://127.0.0.1:8000/[BuildTarget]`，仅适用于本机桌面验证；真机改用可访问的局域网地址或 CDN。正式远程根目录应带主包版本，例如 `https://cdn.example/game/1.0/[BuildTarget]`。
-3. 运行 `Yuki/热更新/生成主包 DLL 与 AOT 元数据`。工具执行 HybridCLR Generate All，从当前平台的 HotUpdateDlls 和 AssembliesPostIl2CppStrip 导出 `.dll.bytes`，并根据生成的 AOTGenericReferences 列表生成清单。完整裁剪 AOT DLL 另存于 `HybridCLRData/HotUpdateBaselines/<平台>`，防止后续构建覆盖临时裁剪输出。
-4. 等 Unity 完成生成代码的导入和编译，运行 `Yuki/热更新/构建 Addressables 资源`。
-5. 备份本次的 `addressables_content_state.bin`、`HybridCLRData/HotUpdateBaselines/<平台>` 完整目录、AOT 导出目录、热更清单和远程路径设置，标明平台及主包版本。
-6. 构建 Player。Build Settings 仅包含 Bootstrap，SampleScene 在 Addressables 中。构建检查会阻止错误的程序集边界、平台、清单或非 IL2CPP 配置。
-7. 将 ServerData 对应平台的产物完整上传到配置的远程地址，再启动安装包验证。
+3. 在「新主包」页点「构建新主包」。工具执行 HybridCLR Generate All，从当前平台的 HotUpdateDlls 和 AssembliesPostIl2CppStrip 导出 `.dll.bytes`，并根据生成的 AOTGenericReferences 列表生成清单。完整裁剪 AOT DLL 另存于 `HybridCLRData/HotUpdateBaselines/<平台>`。
+4. 备份本次的 `addressables_content_state.bin`、`HybridCLRData/HotUpdateBaselines/<平台>` 完整目录、AOT 导出目录、热更清单和远程路径设置，标明平台及主包版本。
+5. 将 ServerData 对应平台的产物完整上传到配置的远程地址，再启动安装包验证。
 
-本机可用 `python -m http.server 8000 --directory ServerData` 提供远程资源。AOTDll 组使用主包本地路径，并设为静态内容；HotUpdateDll 与 HotUpdateContent 使用远程路径。所有 DLL 均先复制为 `.bytes` 再导入 Unity，不会把原始 DLL 当成插件。
+手动分步时，在「单步构建」里先生成 DLL 与 AOT 元数据，等 Unity 编译结束后再构建 Addressables，最后用 Build Settings 构建 Player。Build Settings 仅包含 Bootstrap，SampleScene 在 Addressables 中。构建检查会校验程序集边界、平台、清单及 IL2CPP 配置。
+
+本机可用 `python -m http.server 8000 --directory ServerData` 提供远程资源。AOTDll 组使用主包本地路径，并设为静态内容。当前 HotUpdateDll 使用远程路径，HotUpdateContent 使用本地路径。需要远程更新业务资源时，在构建主包前将 HotUpdateContent 配置为远程路径。所有 DLL 均先复制为 `.bytes` 再导入 Unity，不会把原始 DLL 当成插件。
 
 ## 给已有主包发布补丁
 
 1. 切换到与主包相同的平台，恢复该主包的 AOT 导出基线、清单及 Profiles 设置。
 2. 修改 Runtime、Config 或 Addressables 业务资源。
-3. 运行 `Yuki/热更新/编译并导出热更补丁 DLL`。此步骤保留主包的 AOT 元数据，不重新 Generate All，并检查补丁是否引用了基线中被裁剪的 AOT 类型或成员。
-4. 运行 `Yuki/热更新/基于主包内容状态构建补丁`，选择该主包备份的 `addressables_content_state.bin`。工具沿用旧 catalog 版本；静态 AOT 资源发生变化时会阻止发布。
-5. 将补丁远程产物部署到该主包版本的远程路径，保留仍被旧 catalog 引用的 bundle，重新启动旧包验证更新。
+3. 在「打热更包」页选择主包归档的 `addressables_content_state.bin`，点「打热更包」。勾选「编译并检查补丁 DLL」后，工具会检查代码引用的 AOT 类型和成员是否存在于主包基线中。内容构建沿用旧 catalog 版本，静态 AOT 资源发生变化时会阻止发布。
+4. 将补丁远程产物部署到该主包版本的远程路径，保留仍被旧 catalog 引用的 bundle，重新启动旧包验证更新。
 
-“构建 Addressables 资源”用于新主包；给已有主包更新应使用“基于主包内容状态构建补丁”。平台间的裁剪 AOT DLL 不可混用。修改 Main、原生插件、Unity/HybridCLR 版本，或新代码需要基线中不存在的 AOT 类型/泛型能力时，需要重新评估并重建主包。运行中的 CLR 程序集无法卸载，更新在下次启动时生效；DLL 加载之后发生错误时，启动器提示重启，下载阶段失败可重试。
+「构建 Addressables 资源」生成新主包使用的完整资源。给已有主包更新应使用「打热更包」。平台间的裁剪 AOT DLL 不可混用。修改 Main、原生插件、Unity/HybridCLR 版本，或新代码需要基线中不存在的 AOT 类型/泛型能力时，需要重新评估并重建主包。运行中的 CLR 程序集无法卸载，更新在下次启动时生效。DLL 加载之后发生错误时，启动器提示重启，下载阶段失败可重试。
 
 ## 验证
 

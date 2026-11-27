@@ -22,7 +22,6 @@ namespace Yuki.Editor.HotUpdate
     {
         internal static bool GeneratingAot { get; private set; }
 
-        [MenuItem("Yuki/热更新/生成主包 DLL 与 AOT 元数据")]
         public static void GenerateBaseContent()
         {
             HotUpdateSetup.Configure();
@@ -57,7 +56,6 @@ namespace Yuki.Editor.HotUpdate
             Debug.Log("[HotUpdate] 主包基线已导出。下一步构建 Addressables，再构建 IL2CPP Player。");
         }
 
-        [MenuItem("Yuki/热更新/编译并导出热更补丁 DLL")]
         public static void CompileAndExportHotUpdate()
         {
             ValidateAssemblyBoundary();
@@ -78,20 +76,12 @@ namespace Yuki.Editor.HotUpdate
             Debug.Log("[HotUpdate] 补丁 DLL 已导出，AOT 元数据保持主包基线。");
         }
 
-        [MenuItem("Yuki/热更新/构建 Addressables 资源")]
         public static void BuildAddressables()
         {
             ValidateContent();
             AddressableAssetSettings.BuildPlayerContent(out AddressablesPlayerBuildResult result);
             if (!string.IsNullOrEmpty(result.Error)) throw new BuildFailedException(result.Error);
             Debug.Log("[HotUpdate] Addressables 构建完成，请将 Remote.BuildPath 产物部署到配置的 Remote.LoadPath。");
-        }
-
-        [MenuItem("Yuki/热更新/基于主包内容状态构建补丁")]
-        public static void BuildContentUpdate()
-        {
-            string state = EditorUtility.OpenFilePanel("选择对应主包的 addressables_content_state.bin", "", "bin");
-            if (!string.IsNullOrEmpty(state)) BuildContentUpdate(state);
         }
 
         public static void BuildContentUpdate(string state)
