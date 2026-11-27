@@ -48,12 +48,16 @@ DLL 字节读取完成后由 `Assembly.Load` 加载成程序集。`DownloadDepen
 
 ## 打包窗口
 
-从 `Tool → 打包` 打开。窗口显示当前平台、后端和 Addressables 远程路径。
+从 `Tool → 打包` 打开（左侧分栏为 **Build** 与 **Setting**）。
 
-- 在 **新主包** 页选择 Player 输出根目录，点「构建新主包」。窗口生成 DLL 和 AOT 元数据，等待 Unity 脚本编译和程序集重载，再构建 Addressables 和 IL2CPP Player。Player 放在输出根目录下按平台、版本和时间命名的子目录。
-- 在 **打热更包** 页选择当时归档的 `addressables_content_state.bin`。恢复该主包的基线后点「打热更包」。有代码改动时勾选「编译并检查补丁 DLL」。只改资源且已恢复对应 DLL 时可直接构建内容补丁。
-
-构建后可从窗口打开产物目录。按下面的流程归档基线并部署远程产物。需要重跑资源构建或单独检查 DLL 时，展开当前页的「单步构建」。
+- **Setting（环境与 CDN 配置）**：配置保存于 `Assets/Editor/HotUpdate/HotUpdateEnvironmentConfig.asset`，支持自由增删环境。默认预设 `Local`（本机静态服务）、`Dev`（GitHub Pages 开发环境）与 `Release`（GitHub Pages 正式环境）。每个环境独立配置 CDN 根地址、目录前缀、远程构建根目录、是否按主版本号隔离，以及是否启用 Git 自动推送（自动维护 `.nojekyll` 并在增量模式保留历史旧 bundle，本地 Git 缓存位于 `Library/HotUpdateGitCache`）。
+- **Build（打包构建）**：
+  - **平台通用配置**：可直接编辑主版本号（同步写回 `PlayerSettings.bundleVersion`）、构建版本号（Android/iOS/macOS）与 Player 输出根目录。
+  - **环境与 CDN 选择**：切换目标环境时自动创建/同步对应的 Addressables Profile（`Env_<环境名>`），并实时预览当前版本与平台解析后的构建目录和 CDN 地址。
+  - **其他打包配置**：支持脚本后端检查/切换、IL2CPP 编译器配置、Development Build 及 Profiler/脚本调试子选项、打包前检查、打包后运行，以及「构建后自动推送 Git CDN」与手动一键推送。
+  - **新主包**：生成 DLL 和 AOT 元数据，等待 Unity 脚本编译和程序集重载，再构建 Addressables 和 IL2CPP Player（并按需自动推送远程产物）。Player 放在输出根目录下按环境、平台、版本和时间命名的子目录。
+  - **打热更包**：选择当时归档的 `addressables_content_state.bin`，恢复该主包基线后一键构建补丁并按需自动推送。
+  - **单步工具**：可单独执行生成 DLL/AOT、仅构建 Addressables、仅编译检查补丁 DLL 或手动推送当前环境产物至 Git CDN。
 
 ## 首次主包
 

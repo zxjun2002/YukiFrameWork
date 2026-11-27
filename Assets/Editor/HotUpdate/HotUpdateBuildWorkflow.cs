@@ -19,6 +19,8 @@ namespace Yuki.Editor.HotUpdate
         private const string StatusKey = "Yuki.HotUpdate.BuildStatus";
         private const string ErrorKey = "Yuki.HotUpdate.BuildError";
         private const string OutputKey = "Yuki.HotUpdate.BuildOutput";
+        private const string RemoteOutputKey = "Yuki.HotUpdate.RemoteOutput";
+        private const string PublishedUrlKey = "Yuki.HotUpdate.PublishedUrl";
         private const string ContentStateKey = "Yuki.HotUpdate.BuiltContentState";
         private static bool _running;
 
@@ -28,6 +30,11 @@ namespace Yuki.Editor.HotUpdate
             public BuildTarget target;
             public string outputPath;
             public BuildOptions options;
+            public string environmentName;
+            public string version;
+            public bool autoPublish;
+            public bool runAfterBuild;
+            public bool runPreBuildCheck;
         }
 
         static HotUpdateBuildWorkflow()
@@ -44,50 +51,133 @@ namespace Yuki.Editor.HotUpdate
         public static string Status => SessionState.GetString(StatusKey, "");
         public static bool HasError => SessionState.GetBool(ErrorKey, false);
         public static string OutputDirectory => SessionState.GetString(OutputKey, "");
+        public static string RemoteOutputDirectory => SessionState.GetString(RemoteOutputKey, "");
+        public static string PublishedUrl => SessionState.GetString(PublishedUrlKey, "");
         public static string BuiltContentState => SessionState.GetString(ContentStateKey, "");
 
-        public static void StartPlayerBuild(string outputRoot)
+        public static void StartPlayerBuild(
+            HotUpdateEnvironment environment,
+            string outputRoot,
+            bool autoPublish,
+            bool runAfterBuild,
+            bool runPreBuildCheck)
         {
+            var snapshot = environment?.Clone();
             QueueBuild(() =>
             {
-                HotUpdateBuild.ValidateBackend();
-                var request = CreatePlayerRequest(outputRoot);
-                ShowStep("1/3 生成主包 DLL 与 AOT 元数据", 0.1f);
+                string version = PlayerSettings.bundleVersion;
+                PrepareEnvironment(snapshot, version, runPreBuildCheck, requireIl2Cpp: true);
+
+                var request = CreatePlayerRequest(outputRoot, snapshot.name, version, autoPublish, runAfterBuild, runPreBuildCheck);
+                bool willPublish = autoPublish && snapshot.publishMode == HotUpdatePublishMode.GitPush;
+                string total = willPublish ? "4" : "3";
+                ShowStep($"1/{total} 生成主包 DLL 与 AOT 元数据", 0.1f);
                 HotUpdateBuild.GenerateBaseContent();
                 SessionState.SetString(PendingPlayerKey, JsonUtility.ToJson(request));
-                SetStatus("1/3 等待 Unity 编译生成的脚本并重载程序集");
+                SetStatus($"1/{total} 等待 Unity 编译生成的脚本并重载程序集");
                 // 即使生成的脚本内容未变，也触发编译和域重载来继续任务。
                 CompilationPipeline.RequestScriptCompilation(RequestScriptCompilationOptions.CleanBuildCache);
             });
         }
 
-        public static void StartPatchBuild(string stateFile, bool compileDlls)
+        public static void StartPatchBuild(
+            HotUpdateEnvironment environment,
+            string stateFile,
+            bool compileDlls,
+            bool autoPublish,
+            bool runPreBuildCheck)
         {
+            var snapshot = environment?.Clone();
             QueueBuild(() =>
             {
+                string version = PlayerSettings.bundleVersion;
+                PrepareEnvironment(snapshot, version, runPreBuildCheck, requireIl2Cpp: false);
                 if (!File.Exists(stateFile)) throw new BuildFailedException("请选择已发布主包的内容状态文件。");
+
+                bool willPublish = autoPublish && snapshot.publishMode == HotUpdatePublishMode.GitPush;
+                int totalSteps = (compileDlls ? 1 : 0) + 1 + (willPublish ? 1 : 0);
+                int currentStep = 0;
+
                 if (compileDlls)
                 {
-                    ShowStep("1/2 编译并检查补丁 DLL", 0.2f);
+                    currentStep++;
+                    ShowStep($"{currentStep}/{totalSteps} 编译并检查补丁 DLL", 0.2f);
                     HotUpdateBuild.CompileAndExportHotUpdate();
                 }
 
-                ShowStep(compileDlls ? "2/2 构建内容补丁" : "构建内容补丁", 0.6f);
+                currentStep++;
+                ShowStep($"{currentStep}/{totalSteps} 构建内容补丁", 0.55f);
                 HotUpdateBuild.BuildContentUpdate(stateFile);
-                SetStatus("热更包已构建，可以部署远程产物。", output: GetRemoteOutputDirectory());
+                string remoteDir = GetRemoteOutputDirectory();
+
+                string publishedUrl = "";
+                string summary = $"热更包已构建（环境：{snapshot.name}），远程产物已就绪。";
+                if (willPublish)
+                {
+                    currentStep++;
+                    ShowStep($"{currentStep}/{totalSteps} 推送热更产物至 Git CDN", 0.85f);
+                    var publishResult = HotUpdateGitPublisher.Publish(
+                        snapshot, remoteDir, version, EditorUserBuildSettings.activeBuildTarget, "patch");
+                    publishedUrl = publishResult.LiveUrl;
+                    summary = publishResult.SkippedNoChanges
+                        ? $"热更包已构建（环境：{snapshot.name}），Git 远端产物无变更，跳过推送。"
+                        : $"热更包已构建并推送至 Git CDN（环境：{snapshot.name}，共同步 {publishResult.CopiedFileCount} 个文件）。";
+                }
+
+                SetStatus(summary, output: "", remoteOutput: remoteDir, publishedUrl: publishedUrl);
             });
         }
 
-        public static void StartSingleStep(string step, Action build, bool recordContentOutput = false)
+        public static void StartSingleStep(
+            HotUpdateEnvironment environment,
+            string step,
+            Action build,
+            bool recordContentOutput = false,
+            bool requireIl2Cpp = false,
+            bool runPreBuildCheck = true)
         {
+            var snapshot = environment?.Clone();
             QueueBuild(() =>
             {
+                string version = PlayerSettings.bundleVersion;
+                PrepareEnvironment(snapshot, version, runPreBuildCheck, requireIl2Cpp);
                 ShowStep(step, 0.5f);
                 build();
-                SetStatus($"{step}完成", output: recordContentOutput ? GetRemoteOutputDirectory() : "");
+                string remoteDir = recordContentOutput ? GetRemoteOutputDirectory() : "";
+                SetStatus($"{step}完成（环境：{snapshot.name}）", output: "", remoteOutput: remoteDir);
                 if (recordContentOutput)
                     SessionState.SetString(ContentStateKey, ContentUpdateScript.GetContentStateDataPath(false) ?? "");
             });
+        }
+
+        public static void StartPublishOnly(HotUpdateEnvironment environment)
+        {
+            var snapshot = environment?.Clone();
+            QueueBuild(() =>
+            {
+                string version = PlayerSettings.bundleVersion;
+                HotUpdateEnvironmentConfig.ValidateEnvironment(snapshot);
+                if (snapshot.isolateByVersion) HotUpdateEnvironmentConfig.ValidateVersion(version);
+                HotUpdateEnvironmentConfig.ApplyToAddressables(snapshot);
+
+                string remoteDir = GetRemoteOutputDirectory();
+                ShowStep($"推送环境「{snapshot.name}」远程产物至 Git CDN", 0.6f);
+                var result = HotUpdateGitPublisher.Publish(
+                    snapshot, remoteDir, version, EditorUserBuildSettings.activeBuildTarget, "manual");
+                string summary = result.SkippedNoChanges
+                    ? $"环境「{snapshot.name}」Git 远端产物无变化，无需推送。"
+                    : $"环境「{snapshot.name}」已推送至 Git CDN（共同步 {result.CopiedFileCount} 个文件）。";
+                SetStatus(summary, output: "", remoteOutput: remoteDir, publishedUrl: result.LiveUrl);
+            });
+        }
+
+        private static void PrepareEnvironment(HotUpdateEnvironment environment, string version, bool runPreBuildCheck, bool requireIl2Cpp)
+        {
+            HotUpdateEnvironmentConfig.ValidateVersion(version);
+            HotUpdateEnvironmentConfig.ValidateEnvironment(environment);
+            HotUpdateEnvironmentConfig.ApplyToAddressables(environment);
+            if (requireIl2Cpp) HotUpdateBuild.ValidateBackend();
+            if (runPreBuildCheck) HotUpdateBuild.ValidateAssemblyBoundary();
         }
 
         private static void QueueBuild(Action build)
@@ -123,20 +213,46 @@ namespace Yuki.Editor.HotUpdate
             {
                 var request = JsonUtility.FromJson<PlayerRequest>(json);
                 if (EditorIsBusy || EditorUserBuildSettings.activeBuildTarget != request.target ||
-                    EditorUserBuildSettings.development != request.options.HasFlag(BuildOptions.Development))
-                    throw new BuildFailedException("编辑器状态或 Player 构建设置已变化，请重新开始构建。");
-                HotUpdateBuild.ValidateBackend();
-                ShowStep("2/3 构建 Addressables 资源", 0.5f);
-                HotUpdateBuild.BuildAddressables();
+                    EditorUserBuildSettings.development != request.options.HasFlag(BuildOptions.Development) ||
+                    !string.Equals(PlayerSettings.bundleVersion, request.version, StringComparison.Ordinal))
+                    throw new BuildFailedException("编辑器状态、版本号或 Player 构建设置已变化，请重新开始构建。");
 
-                ShowStep("3/3 构建 IL2CPP Player", 0.8f);
+                var config = HotUpdateEnvironmentConfig.LoadOrCreate();
+                var environment = config.FindEnvironment(request.environmentName);
+                if (environment == null)
+                    throw new BuildFailedException($"找不到已选择的环境配置：{request.environmentName}");
+
+                PrepareEnvironment(environment, request.version, request.runPreBuildCheck, requireIl2Cpp: true);
+                bool willPublish = request.autoPublish && environment.publishMode == HotUpdatePublishMode.GitPush;
+                string total = willPublish ? "4" : "3";
+
+                ShowStep($"2/{total} 构建 Addressables 资源", 0.45f);
+                HotUpdateBuild.BuildAddressables();
+                string remoteDir = GetRemoteOutputDirectory();
+                string publishedUrl = "";
+                bool skippedPublish = false;
+                int copiedCount = 0;
+
+                // 若勾选“打包后运行”，先推送远程资源，确保 Player 自动启动时即可拉取最新 Catalog。
+                if (willPublish && request.runAfterBuild)
+                {
+                    ShowStep($"3/{total} 推送远程资源至 Git CDN", 0.65f);
+                    var publishResult = HotUpdateGitPublisher.Publish(
+                        environment, remoteDir, request.version, request.target, "base");
+                    publishedUrl = publishResult.LiveUrl;
+                    skippedPublish = publishResult.SkippedNoChanges;
+                    copiedCount = publishResult.CopiedFileCount;
+                }
+
+                string playerStep = willPublish && request.runAfterBuild ? $"4/{total}" : $"3/{total}";
+                ShowStep($"{playerStep} 构建 IL2CPP Player", 0.8f);
                 string outputDirectory = Path.GetDirectoryName(request.outputPath);
-                Directory.CreateDirectory(outputDirectory);
+                if (!string.IsNullOrEmpty(outputDirectory)) Directory.CreateDirectory(outputDirectory);
                 var result = BuildPlayer(request);
 
                 if (result.summary.result == BuildResult.Cancelled)
                 {
-                    SetStatus("Player 构建已取消");
+                    SetStatus("Player 构建已取消", remoteOutput: remoteDir, publishedUrl: publishedUrl);
                     return;
                 }
                 if (result.summary.result != BuildResult.Succeeded)
@@ -148,7 +264,26 @@ namespace Yuki.Editor.HotUpdate
                     string detail = error?.Trim().Split('\n')[0].Trim();
                     throw new BuildFailedException(detail ?? $"Player 构建结果为 {result.summary.result}，请查看 Console。");
                 }
-                SetStatus("主包和 Addressables 已构建，可以部署远程产物。", output: outputDirectory);
+
+                if (willPublish && !request.runAfterBuild)
+                {
+                    ShowStep($"4/{total} 推送远程资源至 Git CDN", 0.92f);
+                    var publishResult = HotUpdateGitPublisher.Publish(
+                        environment, remoteDir, request.version, request.target, "base");
+                    publishedUrl = publishResult.LiveUrl;
+                    skippedPublish = publishResult.SkippedNoChanges;
+                    copiedCount = publishResult.CopiedFileCount;
+                }
+
+                string summary;
+                if (!willPublish)
+                    summary = $"主包和 Addressables 已构建（环境：{environment.name}，版本：{request.version}）。";
+                else if (skippedPublish)
+                    summary = $"主包和 Addressables 已构建（环境：{environment.name}），Git 远端产物无变更，跳过推送。";
+                else
+                    summary = $"主包、Addressables 已构建并推送至 Git CDN（环境：{environment.name}，同步 {copiedCount} 个文件）。";
+
+                SetStatus(summary, output: outputDirectory, remoteOutput: remoteDir, publishedUrl: publishedUrl);
                 SessionState.SetString(ContentStateKey, ContentUpdateScript.GetContentStateDataPath(false) ?? "");
             });
         }
@@ -171,14 +306,31 @@ namespace Yuki.Editor.HotUpdate
             finally { EditorUserBuildSettings.buildScriptsOnly = scriptsOnly; }
         }
 
-        private static PlayerRequest CreatePlayerRequest(string outputRoot)
+        private static PlayerRequest CreatePlayerRequest(
+            string outputRoot,
+            string environmentName,
+            string version,
+            bool autoPublish,
+            bool runAfterBuild,
+            bool runPreBuildCheck)
         {
             var target = EditorUserBuildSettings.activeBuildTarget;
-            string version = SafeFileName(PlayerSettings.bundleVersion, "Player");
-            string directory = Path.GetFullPath(Path.Combine(outputRoot, target.ToString(),
-                $"{version}-{DateTime.Now:yyyyMMdd-HHmmssfff}"));
+            string safeEnv = SafeFileName(environmentName, "Default");
+            string safeVersion = SafeFileName(version, "Player");
+            string directory = Path.GetFullPath(Path.Combine(outputRoot, safeEnv, target.ToString(),
+                $"{safeVersion}-{DateTime.Now:yyyyMMdd-HHmmssfff}"));
             string product = SafeFileName(PlayerSettings.productName, "Player");
-            var options = EditorUserBuildSettings.development ? BuildOptions.Development : BuildOptions.None;
+
+            var options = BuildOptions.None;
+            if (EditorUserBuildSettings.development)
+            {
+                options |= BuildOptions.Development;
+                if (EditorUserBuildSettings.connectProfiler) options |= BuildOptions.ConnectWithProfiler;
+                if (EditorUserBuildSettings.buildWithDeepProfilingSupport) options |= BuildOptions.EnableDeepProfilingSupport;
+                if (EditorUserBuildSettings.allowDebugging) options |= BuildOptions.AllowDebugging;
+            }
+            if (runAfterBuild) options |= BuildOptions.AutoRunPlayer;
+
             string outputName;
             switch (target)
             {
@@ -205,7 +357,18 @@ namespace Yuki.Editor.HotUpdate
             }
             if (Directory.Exists(directory) || File.Exists(directory))
                 throw new BuildFailedException($"构建输出目录已存在。\n{directory}");
-            return new PlayerRequest { target = target, outputPath = Path.Combine(directory, outputName), options = options };
+
+            return new PlayerRequest
+            {
+                target = target,
+                outputPath = Path.Combine(directory, outputName),
+                options = options,
+                environmentName = environmentName,
+                version = version,
+                autoPublish = autoPublish,
+                runAfterBuild = runAfterBuild,
+                runPreBuildCheck = runPreBuildCheck
+            };
         }
 
         private static string SafeFileName(string value, string fallback)
@@ -214,9 +377,10 @@ namespace Yuki.Editor.HotUpdate
             return string.IsNullOrEmpty(name) ? fallback : name;
         }
 
-        private static string GetRemoteOutputDirectory()
+        public static string GetRemoteOutputDirectory()
         {
             var settings = AddressableAssetSettingsDefaultObject.Settings;
+            if (settings == null) return "";
             return settings.RemoteCatalogBuildPath.GetValue(settings);
         }
 
@@ -251,11 +415,18 @@ namespace Yuki.Editor.HotUpdate
             EditorUtility.DisplayProgressBar("热更打包", status, progress);
         }
 
-        private static void SetStatus(string status, bool error = false, string output = "")
+        private static void SetStatus(
+            string status,
+            bool error = false,
+            string output = "",
+            string remoteOutput = "",
+            string publishedUrl = "")
         {
             SessionState.SetString(StatusKey, status);
             SessionState.SetBool(ErrorKey, error);
             SessionState.SetString(OutputKey, output ?? "");
+            SessionState.SetString(RemoteOutputKey, remoteOutput ?? "");
+            SessionState.SetString(PublishedUrlKey, publishedUrl ?? "");
             SessionState.EraseString(ContentStateKey);
         }
     }

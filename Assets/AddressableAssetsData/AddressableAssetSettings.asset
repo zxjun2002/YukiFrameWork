@@ -15,7 +15,7 @@ MonoBehaviour:
   m_DefaultGroup: 804b91d3d1a40a444aee8cf93ecf5a67
   m_currentHash:
     serializedVersion: 2
-    Hash: 2d094af44205d6e80a232efe5dc68f28
+    Hash: 00000000000000000000000000000000
   m_OptimizeCatalogSize: 0
   m_BuildRemoteCatalog: 1
   m_BundleLocalCatalog: 0
@@ -38,7 +38,7 @@ MonoBehaviour:
     m_Id: 0b0934a3802d25446890ec7919878f00
   m_RemoteCatalogLoadPath:
     m_Id: 5633c3dc17cdc4049ae60c5d04ddb0cc
-  m_ContentStateBuildPathProfileVariableName: 
+  m_ContentStateBuildPathProfileVariableName: <default settings path>
   m_CustomContentStateBuildPath: 
   m_ContentStateBuildPath: 
   m_BuildAddressablesWithPlayerBuild: 2
@@ -111,5 +111,6 @@ MonoBehaviour:
     m_HostingServiceInfos: []
     m_Settings: {fileID: 11400000}
     m_NextInstanceId: 0
-    m_RegisteredServiceTypeRefs: []
+    m_RegisteredServiceTypeRefs:
+    - UnityEditor.AddressableAssets.HostingServices.HttpHostingService, Unity.Addressables.Editor
     m_PingTimeoutInMilliseconds: 5000

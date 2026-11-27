@@ -1,7 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using MIKUFramework.IOC;
 using NUnit.Framework;
+using UnityEditor;
+using UnityEditor.Build;
 using UnityEngine;
 using Yuki.Editor.HotUpdate;
 using Yuki.HotUpdate;
@@ -77,6 +80,97 @@ public sealed class HotUpdateTests
         CollectionAssert.AreEqual(new[] { "subsystem", "assemblies", "before-early", "before-late" }, InitializationProbe.Calls);
         HotfixInitialization.Invoke(new[] { GetType().Assembly }, true);
         Assert.That(InitializationProbe.Calls[4], Is.EqualTo("after"));
+    }
+
+    [Test]
+    public void EnvironmentBuildsExpectedTemplatesAndResolvedPaths()
+    {
+        var env = new HotUpdateEnvironment
+        {
+            name = "Dev",
+            cdnBaseUrl = "https://zxjun2002.github.io/yuki-hotupdate-cdn/",
+            remoteBuildRoot = "ServerData/",
+            pathPrefix = "/dev/",
+            isolateByVersion = true,
+            publishMode = HotUpdatePublishMode.GitPush,
+            gitRepoUrl = "https://github.com/zxjun2002/yuki-hotupdate-cdn.git",
+            gitBranch = "main"
+        };
+
+        Assert.DoesNotThrow(() => HotUpdateEnvironmentConfig.ValidateEnvironment(env));
+        Assert.That(HotUpdateEnvironmentConfig.GetProfileName(env), Is.EqualTo("Env_Dev"));
+        Assert.That(HotUpdateEnvironmentConfig.BuildRemoteBuildPath(env),
+            Is.EqualTo("ServerData/dev/[UnityEditor.PlayerSettings.bundleVersion]/[BuildTarget]"));
+        Assert.That(HotUpdateEnvironmentConfig.BuildRemoteLoadPath(env),
+            Is.EqualTo("https://zxjun2002.github.io/yuki-hotupdate-cdn/dev/[UnityEditor.PlayerSettings.bundleVersion]/[BuildTarget]"));
+        Assert.That(HotUpdateEnvironmentConfig.ResolveRemoteBuildDirectory(env, "0.2.0", BuildTarget.StandaloneWindows64),
+            Is.EqualTo("ServerData/dev/0.2.0/StandaloneWindows64"));
+        Assert.That(HotUpdateEnvironmentConfig.ResolveRemoteLoadUrl(env, "0.2.0", BuildTarget.StandaloneWindows64),
+            Is.EqualTo("https://zxjun2002.github.io/yuki-hotupdate-cdn/dev/0.2.0/StandaloneWindows64"));
+    }
+
+    [TestCase("")]
+    [TestCase("1.0/beta")]
+    [TestCase("1.0 ..")]
+    [TestCase(" 1.0")]
+    public void RejectsInvalidBundleVersions(string invalidVersion)
+    {
+        Assert.Throws<BuildFailedException>(() => HotUpdateEnvironmentConfig.ValidateVersion(invalidVersion));
+    }
+
+    [Test]
+    public void RejectsInvalidEnvironmentConfig()
+    {
+        var badUrl = new HotUpdateEnvironment { name = "Dev", cdnBaseUrl = "ftp://example.com" };
+        Assert.Throws<BuildFailedException>(() => HotUpdateEnvironmentConfig.ValidateEnvironment(badUrl));
+
+        var missingGit = new HotUpdateEnvironment
+        {
+            name = "Dev",
+            cdnBaseUrl = "https://example.com",
+            publishMode = HotUpdatePublishMode.GitPush,
+            gitRepoUrl = ""
+        };
+        Assert.Throws<BuildFailedException>(() => HotUpdateEnvironmentConfig.ValidateEnvironment(missingGit));
+
+        var traversal = new HotUpdateEnvironment
+        {
+            name = "Dev",
+            cdnBaseUrl = "https://example.com",
+            pathPrefix = "../escape"
+        };
+        Assert.Throws<BuildFailedException>(() => HotUpdateEnvironmentConfig.ValidateEnvironment(traversal));
+    }
+
+    [Test]
+    public void GitSyncPreservesOldBundlesByDefaultAndPrunesWhenRequested()
+    {
+        string tempRoot = Path.Combine(Path.GetTempPath(), "YukiGitSyncTest_" + Guid.NewGuid().ToString("N"));
+        string source = Path.Combine(tempRoot, "src");
+        string target = Path.Combine(tempRoot, "dst");
+        try
+        {
+            Directory.CreateDirectory(source);
+            Directory.CreateDirectory(target);
+            File.WriteAllText(Path.Combine(source, "catalog.json"), "v2");
+            File.WriteAllText(Path.Combine(source, "new.bundle"), "new");
+            File.WriteAllText(Path.Combine(target, "old.bundle"), "old");
+
+            var incremental = HotUpdateGitPublisher.SyncDirectory(source, target, pruneRemovedFiles: false);
+            Assert.That(incremental.copiedCount, Is.EqualTo(2));
+            Assert.That(incremental.removedCount, Is.EqualTo(0));
+            Assert.That(File.Exists(Path.Combine(target, "old.bundle")), Is.True);
+            Assert.That(File.ReadAllText(Path.Combine(target, "catalog.json")), Is.EqualTo("v2"));
+
+            var pruned = HotUpdateGitPublisher.SyncDirectory(source, target, pruneRemovedFiles: true);
+            Assert.That(pruned.copiedCount, Is.EqualTo(2));
+            Assert.That(pruned.removedCount, Is.EqualTo(1));
+            Assert.That(File.Exists(Path.Combine(target, "old.bundle")), Is.False);
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, true);
+        }
     }
 }
 
