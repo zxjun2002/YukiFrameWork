@@ -37,6 +37,13 @@
       "dependencies": {},
       "hash": "69f500fe0ddb26ed95acc3c06c4465b590e05550"
     },
+    "com.psygames.unitywebsocket": {
+      "version": "https://github.com/psygames/UnityWebSocket.git#369f2a56f68e7a133d3d1acfdc26d4693cd74497",
+      "depth": 0,
+      "source": "git",
+      "dependencies": {},
+      "hash": "369f2a56f68e7a133d3d1acfdc26d4693cd74497"
+    },
     "com.unity.2d.sprite": {
       "version": "1.0.0",
       "depth": 0,

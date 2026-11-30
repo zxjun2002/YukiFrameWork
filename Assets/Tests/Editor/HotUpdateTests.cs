@@ -69,7 +69,7 @@ public sealed class HotUpdateTests
     [Test]
     public void IocReportsMissingFrameworkDependenciesInIsolatedBusiness()
     {
-        Assert.Throws<Exception>(() => new MIKUIoC(assemblies: new[] { typeof(GameSettingMgr).Assembly }));
+        Assert.Catch<Exception>(() => new MIKUIoC(assemblies: new[] { typeof(GameSettingMgr).Assembly }));
     }
 
     [Test]

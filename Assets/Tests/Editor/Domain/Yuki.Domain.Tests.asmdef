@@ -1,0 +1,25 @@
+{
+    "name": "Yuki.Domain.Tests",
+    "rootNamespace": "Yuki.Tests",
+    "references": [
+        "Main",
+        "Runtime",
+        "Config",
+        "UniTask",
+        "Gilzoide.SqliteNet"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": false,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false,
+    "optionalUnityReferences": [
+        "TestAssemblies"
+    ]
+}
