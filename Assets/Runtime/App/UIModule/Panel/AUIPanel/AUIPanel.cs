@@ -79,7 +79,7 @@ namespace Yuki
             {
                 new HeaderCellData()
                 {
-                    title = "列表1"
+                    title = "[Hotfix OK] 列表1"
                 },
                 new ContentCellData()
                 {

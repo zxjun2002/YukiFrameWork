@@ -1,0 +1,53 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 0f3368ea94d67a44596fa7387f727f56, type: 3}
+  m_Name: HotUpdateEnvironmentConfig
+  m_EditorClassIdentifier: 
+  selectedEnvironmentName: Dev
+  outputRoot: Builds
+  enablePreBuildCheck: 1
+  runAfterBuild: 0
+  environments:
+  - name: Local
+    description: "\u672C\u673A\u9759\u6001\u6587\u4EF6\u670D\u52A1\u6D4B\u8BD5\uFF08python
+      -m http.server 8000 --directory ServerData\uFF09"
+    cdnBaseUrl: http://127.0.0.1:8000
+    remoteBuildRoot: ServerData
+    pathPrefix: local
+    isolateByVersion: 1
+    publishMode: 0
+    gitRepoUrl: 
+    gitBranch: main
+    autoPublishAfterBuild: 0
+    pruneRemovedFiles: 0
+  - name: Dev
+    description: "GitHub Pages \u5F00\u53D1\u6D4B\u8BD5\u73AF\u5883"
+    cdnBaseUrl: https://zxjun2002.github.io/yuki-hotupdate-cdn
+    remoteBuildRoot: ServerData
+    pathPrefix: dev
+    isolateByVersion: 1
+    publishMode: 1
+    gitRepoUrl: https://github.com/zxjun2002/yuki-hotupdate-cdn.git
+    gitBranch: main
+    autoPublishAfterBuild: 1
+    pruneRemovedFiles: 0
+  - name: Release
+    description: "GitHub Pages \u6B63\u5F0F\u53D1\u5E03\u73AF\u5883"
+    cdnBaseUrl: https://zxjun2002.github.io/yuki-hotupdate-cdn
+    remoteBuildRoot: ServerData
+    pathPrefix: release
+    isolateByVersion: 1
+    publishMode: 1
+    gitRepoUrl: https://github.com/zxjun2002/yuki-hotupdate-cdn.git
+    gitBranch: main
+    autoPublishAfterBuild: 0
+    pruneRemovedFiles: 0
