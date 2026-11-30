@@ -16,7 +16,85 @@ MonoBehaviour:
   m_Data:
     m_SerializedData: []
   m_GUID: 6630af04f4e082e409235934180bfa8a
-  m_SerializeEntries: []
+  m_SerializeEntries:
+  - m_GUID: 075010a0571330c469aede70e42f53a6
+    m_Address: HotUpdate/AOT/Gilzoide.SqliteNet.dll
+    m_ReadOnly: 0
+    m_SerializedLabels:
+    - aot
+    FlaggedDuringContentUpdateRestriction: 0
+  - m_GUID: 0a67a36dbcdc5594ba4efa2f7fc8b373
+    m_Address: HotUpdate/AOT/mscorlib.dll
+    m_ReadOnly: 0
+    m_SerializedLabels:
+    - aot
+    FlaggedDuringContentUpdateRestriction: 0
+  - m_GUID: 10e991d8c728e1c4e8f45a39302bba6e
+    m_Address: HotUpdate/AOT/Main.dll
+    m_ReadOnly: 0
+    m_SerializedLabels:
+    - aot
+    FlaggedDuringContentUpdateRestriction: 0
+  - m_GUID: 23d357a6c4c29c14bb80355464f83c55
+    m_Address: HotUpdate/AOT/System.dll
+    m_ReadOnly: 0
+    m_SerializedLabels:
+    - aot
+    FlaggedDuringContentUpdateRestriction: 0
+  - m_GUID: 43234601a0dd42b4b9d6360794296f0f
+    m_Address: HotUpdate/AOT/MemoryPack.Core.dll
+    m_ReadOnly: 0
+    m_SerializedLabels:
+    - aot
+    FlaggedDuringContentUpdateRestriction: 0
+  - m_GUID: 5fb2382d18e7ea14c9406d670b68c616
+    m_Address: HotUpdate/AOT/Google.Protobuf.dll
+    m_ReadOnly: 0
+    m_SerializedLabels:
+    - aot
+    FlaggedDuringContentUpdateRestriction: 0
+  - m_GUID: 5fd93b5d6db84ca40930cab1971a179b
+    m_Address: HotUpdate/AOT/UniTask.Addressables.dll
+    m_ReadOnly: 0
+    m_SerializedLabels:
+    - aot
+    FlaggedDuringContentUpdateRestriction: 0
+  - m_GUID: 8a92cf7227493bb40856d0d41382dc80
+    m_Address: HotUpdate/AOT/UniTask.dll
+    m_ReadOnly: 0
+    m_SerializedLabels:
+    - aot
+    FlaggedDuringContentUpdateRestriction: 0
+  - m_GUID: 8f4dbec53d457f0498d0d73175dac238
+    m_Address: HotUpdate/AOT/System.Core.dll
+    m_ReadOnly: 0
+    m_SerializedLabels:
+    - aot
+    FlaggedDuringContentUpdateRestriction: 0
+  - m_GUID: 9baed4846b0a0ae4d8657070e5448e05
+    m_Address: HotUpdate/AOT/UniTask.Linq.dll
+    m_ReadOnly: 0
+    m_SerializedLabels:
+    - aot
+    FlaggedDuringContentUpdateRestriction: 0
+  - m_GUID: a8eaf299c2685114fb278cba6820e0be
+    m_Address: HotUpdate/AOT/System.Runtime.CompilerServices.Unsafe.dll
+    m_ReadOnly: 0
+    m_SerializedLabels:
+    - aot
+    FlaggedDuringContentUpdateRestriction: 0
+  - m_GUID: cb2f355f543a3c445bd04d347eb8d098
+    m_Address: HotUpdate/AOT/Unity.ResourceManager.dll
+    m_ReadOnly: 0
+    m_SerializedLabels:
+    - aot
+    FlaggedDuringContentUpdateRestriction: 0
+  - m_GUID: e3c852146d876e34abd1ca04d5e62ebc
+    m_Address: HotUpdate/AOT/Unity.Addressables.dll
+    m_ReadOnly: 0
+    m_SerializedLabels:
+    - aot
+    FlaggedDuringContentUpdateRestriction: 0
   m_ReadOnly: 0
   m_Settings: {fileID: 11400000, guid: 12c2a72747458d04782b77a14012b18f, type: 2}
   m_SchemaSet:

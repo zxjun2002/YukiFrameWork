@@ -11,6 +11,7 @@ namespace Yuki
     {
         #region 属性注入（网络应用服务注入全部放这里！！！）
         [Autowired] private IHttpModule httpModule;
+        [Autowired] private GameResponseDispatcher responseDispatcher;
         #endregion
         
         #region ProtoBuf序列化器
@@ -19,8 +20,7 @@ namespace Yuki
         public JsonFormatter JsonFormatter => _jsonFormatter;
         
         /// <summary> 反序列化器 </summary>
-        private JsonParser _jsonParser = new(JsonParser.Settings.Default.WithIgnoreUnknownFields(true));
-        public JsonParser JsonParser => _jsonParser;
+        public JsonParser JsonParser => responseDispatcher.JsonParser;
         #endregion
         
         #region 生命周期
@@ -38,7 +38,6 @@ namespace Yuki
             httplock.Subscribe(o => {
                 //TODO:显示超时表现
             });
-            RspHandlersInit();
         }
 
         void Update()

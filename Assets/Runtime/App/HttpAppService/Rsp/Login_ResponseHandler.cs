@@ -13,7 +13,7 @@ namespace Yuki
 
         public void HandleResponse(GameBase_Rsp responseData, JsonParser jsonParser)
         {
-            GameLogger.LogWithColor($"[HttpAppService][Rsp]{responseData.api_id}: 登录数据：{responseData.data}", "#00F3FF");
+            GameLogger.LogWithColor($"[Net][Rsp]{responseData.api_id}: 登录数据：{responseData.data}", "#00F3FF");
             var ad_data = jsonParser.Parse<AccountPb.LoginRsp>(responseData.data.ToString());
         }
     }

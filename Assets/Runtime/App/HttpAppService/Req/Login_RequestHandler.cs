@@ -8,10 +8,11 @@ namespace Yuki
     /// 登录
     /// req id = 1000
     /// </summary>
-    public class Login_RequestHandler : IHttpRequestHandler
+    public class Login_RequestHandler : IHttpRequestHandler, IWebSocketRequestHandler
     {
-        public  GameReqType ReqType { get; }
+        public GameReqType ReqType { get; }
         public readonly AccountPb.LoginReq dataReq;
+        public IMessage RequestData => dataReq;
 
         public Login_RequestHandler(long pid, string name)
         {
