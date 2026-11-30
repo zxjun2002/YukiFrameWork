@@ -2,7 +2,7 @@
     "name": "Runtime",
     "rootNamespace": "",
     "references": [
-        "Main", "Config", "UniTask", "UniTask.Linq", "UniTask.Addressables",
+        "Main", "Config", "BehaviorDesigner.Tasks", "VisualDialogueEditor.Runtime", "XNode", "Unity.InputSystem", "UniTask", "UniTask.Linq", "UniTask.Addressables",
         "Unity.TextMeshPro", "Unity.ugui", "LeanLocalization",
         "LoopScrollRect.Runtime", "Unity.Addressables", "Unity.ResourceManager", "Gilzoide.SqliteNet"
     ],

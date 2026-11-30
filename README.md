@@ -17,7 +17,7 @@
 13. 基于 UnityWebSocket 的长连接通信模块，与 HTTP 共用响应 Handler（[使用说明](Docs/WebSocket.md)）
 14. 行为树 AI 自编写架构
 15. 基于 EnhancedScroller 的混合列表解决方案
-16. 基于Behavior Designer的节点式可配置新手引导方案（进行中）
+16. 基于 Behavior Designer 的节点式新手引导，支持强弱引导、条件中断、超时跳过和对话（[使用说明](Docs/Guide.md)）
 17. 文件夹注释工具（来自 [FolderCommentTool](https://github.com/fenglyu1314/FolderCommentTool)）
 18. SQLCipher 单文件加密存档系统：自动建表、对象存取、条件查询、多表事务和密码保护（[使用说明](Docs/SaveSystem.md)）
 19. NUnit + Unity TestFrameWork 单元测试框架：Domain 仓储与框架模块分层 EditMode 单测、IoC/临时目录隔离夹具（[使用说明](Docs/UnitTesting.md)）

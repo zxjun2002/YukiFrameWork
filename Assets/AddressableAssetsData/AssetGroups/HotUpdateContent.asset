@@ -35,6 +35,18 @@ MonoBehaviour:
     m_SerializedLabels:
     - content
     FlaggedDuringContentUpdateRestriction: 0
+  - m_GUID: 51eb731043406c34da0aae709993f005
+    m_Address: Guide/DemoWeak
+    m_ReadOnly: 0
+    m_SerializedLabels:
+    - content
+    FlaggedDuringContentUpdateRestriction: 0
+  - m_GUID: 608c0db1e7510f244b83f21d3ca0f0cb
+    m_Address: Guide/DemoForced
+    m_ReadOnly: 0
+    m_SerializedLabels:
+    - content
+    FlaggedDuringContentUpdateRestriction: 0
   - m_GUID: 8661d7e94242c314b8d2a447dd582a20
     m_Address: Cell/ContentCellView
     m_ReadOnly: 0
@@ -43,6 +55,12 @@ MonoBehaviour:
     FlaggedDuringContentUpdateRestriction: 0
   - m_GUID: 8fe1b89c0f893b3428320fa2df2ec821
     m_Address: Cell/ItemCellView
+    m_ReadOnly: 0
+    m_SerializedLabels:
+    - content
+    FlaggedDuringContentUpdateRestriction: 0
+  - m_GUID: 940168ad961649a7b718ca4b3b3cdb67
+    m_Address: Panel/PnlTutorial
     m_ReadOnly: 0
     m_SerializedLabels:
     - content

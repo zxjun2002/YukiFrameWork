@@ -4,6 +4,7 @@ using Domain;
 using MIKUFramework.IOC;
 using UnityEngine;
 using Yuki;
+using Yuki.Guide;
 using Yuki.SaveSystem;
 
 public class GameSettingMgr : InjectableMonoBehaviour
@@ -50,6 +51,7 @@ public class GameSettingMgr : InjectableMonoBehaviour
         eventCenter.EventTrigger(new StringEventData(CustomEventType.TestEventWithParam,configTable.GetConfig<BuffRacastSet>().GetBuffCt(101,1).buffName));
         eventCenter.EventTrigger(CustomEventType.TestEventWithoutParam);
         uiManager.Init(uiCamera);
+        TutorialManager.Initialize(uiManager);
         await uiManager.OpenPanelAsync<AUIPanel>();
         builder.Repeat(3)
             .Sequence()

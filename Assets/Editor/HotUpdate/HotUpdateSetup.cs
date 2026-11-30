@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using HybridCLR.Editor.Settings;
@@ -22,6 +23,7 @@ namespace Yuki.Editor.HotUpdate
         public const string ManifestPath = CodeRoot + "/manifest.json";
         public const string MainScenePath = "Assets/Scenes/SampleScene.unity";
         public const string PrefabRoot = "Assets/HotUpdateAssets/Prefabs";
+        private const string GuideRoot = "Assets/HotUpdateAssets/Guide";
         public const string HotGroup = "HotUpdateDll";
         public const string AotGroup = "AOTDll";
         public const string ContentGroup = "HotUpdateContent";
@@ -98,6 +100,19 @@ namespace Yuki.Editor.HotUpdate
                 Register(settings, normalized, ContentGroup, address.Substring(0, address.Length - ".prefab".Length),
                     HotUpdateSettings.ContentLabel);
             }
+            foreach (string path in FindGuideDefinitions())
+            {
+                string address = "Guide/" + path.Substring(GuideRoot.Length + 1);
+                Register(settings, path, ContentGroup, address.Substring(0, address.Length - ".asset".Length),
+                    HotUpdateSettings.ContentLabel);
+            }
+        }
+
+        internal static IEnumerable<string> FindGuideDefinitions()
+        {
+            if (!AssetDatabase.IsValidFolder(GuideRoot)) yield break;
+            foreach (string guid in AssetDatabase.FindAssets("t:GuideDefinition", new[] { GuideRoot }))
+                yield return AssetDatabase.GUIDToAssetPath(guid);
         }
 
         public static void Register(AddressableAssetSettings settings, string path, string group, string address, string label)
