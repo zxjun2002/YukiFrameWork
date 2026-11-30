@@ -37,6 +37,8 @@ namespace Yuki.Editor.HotUpdate
         [SerializeField] private int _bundleFilter;
         [SerializeField] private int _editingEnvIndex;
         [SerializeField] private int _selectedPackageIndex;
+        [SerializeField] private int _selectedBaselineIndex;
+        [SerializeField] private bool _useManualStateFile;
         [SerializeField] private string _stateFile = "";
         [SerializeField] private bool _compileDlls = true;
         [SerializeField] private bool _showGuideFoldout = true;
@@ -50,6 +52,8 @@ namespace Yuki.Editor.HotUpdate
         private Vector2 _previewScroll;
         private Vector2 _settingScroll;
         private HotUpdateEnvironmentConfig _config;
+        private List<HotUpdateBaselineRecord> _baselines;
+        private string _baselinesCacheKey;
         private ProjectScopeReport _scopeReport;
         private List<DiscoveredPackageSource> _discoveredPackages;
         private CatalogInspectionReport _catalogReport;
@@ -438,10 +442,97 @@ namespace Yuki.Editor.HotUpdate
             }
             else if (_buildType == 1)
             {
+                DrawPatchBaselineSelector(environment);
+                _compileDlls = EditorGUILayout.Toggle("编译并检查补丁 DLL", _compileDlls);
+                DrawAutoPublishToggle(environment);
+
+                var activeBaseline = GetSelectedBaseline();
+                bool hasArchivedAot = activeBaseline != null && !activeBaseline.isCurrentWorkspaceFallback && activeBaseline.hasAotSnapshot;
+                if (!hasArchivedAot && (!File.Exists(HotUpdateSetup.ManifestPath) || !Directory.Exists(HotUpdateSetup.AotDirectory) ||
+                    (_compileDlls && !Directory.Exists(HotUpdateBuild.GetAotBaselineDirectory(EditorUserBuildSettings.activeBuildTarget)))))
+                    EditorGUILayout.HelpBox("请先恢复对应主包的热更清单、AOT 导出和裁剪基线。", MessageType.Warning);
+            }
+            else
+            {
+                DrawSingleStepButtons(environment, il2cpp);
+            }
+        }
+
+        private void DrawPatchBaselineSelector(HotUpdateEnvironment environment)
+        {
+            var target = EditorUserBuildSettings.activeBuildTarget;
+            string cacheKey = $"{environment?.name}|{target}|{PlayerSettings.bundleVersion}";
+            if (_baselines == null || !string.Equals(_baselinesCacheKey, cacheKey, StringComparison.Ordinal))
+                RefreshBaselines(environment, target);
+
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                if (_baselines.Count > 0)
+                {
+                    string[] labels = _baselines.Select(b => b.DisplayLabel).ToArray();
+                    _selectedBaselineIndex = Mathf.Clamp(_selectedBaselineIndex, 0, _baselines.Count - 1);
+                    using (new EditorGUI.DisabledScope(_useManualStateFile))
+                    {
+                        int nextIdx = EditorGUILayout.Popup("目标主包版本", _selectedBaselineIndex, labels);
+                        if (nextIdx != _selectedBaselineIndex)
+                        {
+                            _selectedBaselineIndex = nextIdx;
+                            var chosen = _baselines[_selectedBaselineIndex];
+                            if (!string.IsNullOrWhiteSpace(chosen.version) &&
+                                !string.Equals(PlayerSettings.bundleVersion, chosen.version, StringComparison.Ordinal))
+                            {
+                                PlayerSettings.bundleVersion = chosen.version;
+                            }
+                        }
+                    }
+                }
+                else
+                {
+                    EditorGUILayout.LabelField("目标主包版本", "暂未发现已构建的主包版本");
+                }
+
+                if (GUILayout.Button("刷新", GUILayout.Width(48f)))
+                    RefreshBaselines(environment, target);
+
+                var current = GetSelectedBaseline();
+                if (!_useManualStateFile && current != null && current.isCurrentWorkspaceFallback &&
+                    GUILayout.Button("归档此版本", GUILayout.Width(76f)))
+                {
+                    try
+                    {
+                        HotUpdateBaselineArchive.ArchiveCurrentBaseline(environment?.name ?? "Default", target, current.version, current.stateFilePath);
+                        RefreshBaselines(environment, target);
+                    }
+                    catch (Exception ex)
+                    {
+                        EditorUtility.DisplayDialog("归档失败", ex.Message, "确定");
+                    }
+                }
+            }
+
+            if (!_useManualStateFile)
+            {
+                var selected = GetSelectedBaseline();
+                if (selected != null)
+                {
+                    EditorGUILayout.LabelField($"已自动匹配状态文件：{selected.stateFilePath}", EditorStyles.miniLabel);
+                    if (!selected.isCurrentWorkspaceFallback)
+                        EditorGUILayout.LabelField("打补丁时将自动恢复该版本归档的 manifest 与 AOT 裁剪基线。", EditorStyles.miniLabel);
+                }
+                else
+                {
+                    EditorGUILayout.HelpBox("当前平台未检测到已构建的主包基线。请先执行一次「构建新主包」，或勾选下方手动指定 .bin 文件。", MessageType.Warning);
+                }
+            }
+
+            _useManualStateFile = EditorGUILayout.ToggleLeft("手动指定外部 .bin 文件（高级）", _useManualStateFile);
+            if (_useManualStateFile)
+            {
+                using (new EditorGUI.IndentLevelScope())
                 using (new EditorGUILayout.HorizontalScope())
                 {
                     EditorGUI.BeginChangeCheck();
-                    string nextStateFile = EditorGUILayout.TextField("主包内容状态", _stateFile);
+                    string nextStateFile = EditorGUILayout.TextField("内容状态 (.bin)", _stateFile);
                     if (EditorGUI.EndChangeCheck())
                     {
                         _stateFile = nextStateFile;
@@ -458,18 +549,27 @@ namespace Yuki.Editor.HotUpdate
                         }
                     }
                 }
-
-                _compileDlls = EditorGUILayout.Toggle("编译并检查补丁 DLL", _compileDlls);
-                DrawAutoPublishToggle(environment);
-
-                if (!File.Exists(HotUpdateSetup.ManifestPath) || !Directory.Exists(HotUpdateSetup.AotDirectory) ||
-                    (_compileDlls && !Directory.Exists(HotUpdateBuild.GetAotBaselineDirectory(EditorUserBuildSettings.activeBuildTarget))))
-                    EditorGUILayout.HelpBox("请先恢复对应主包的热更清单、AOT 导出和裁剪基线。", MessageType.Warning);
             }
-            else
+        }
+
+        private void RefreshBaselines(HotUpdateEnvironment environment, BuildTarget target)
+        {
+            _baselines = HotUpdateBaselineArchive.DiscoverBaselines(environment?.name, target);
+            _baselinesCacheKey = $"{environment?.name}|{target}|{PlayerSettings.bundleVersion}";
+            if (_baselines.Count == 0)
             {
-                DrawSingleStepButtons(environment, il2cpp);
+                _selectedBaselineIndex = 0;
+                return;
             }
+            int matchCurrent = _baselines.FindIndex(b => string.Equals(b.version, PlayerSettings.bundleVersion, StringComparison.OrdinalIgnoreCase));
+            _selectedBaselineIndex = matchCurrent >= 0 ? matchCurrent : 0;
+        }
+
+        private HotUpdateBaselineRecord GetSelectedBaseline()
+        {
+            if (_baselines == null || _baselines.Count == 0) return null;
+            int idx = Mathf.Clamp(_selectedBaselineIndex, 0, _baselines.Count - 1);
+            return _baselines[idx];
         }
 
         private void DrawAutoPublishToggle(HotUpdateEnvironment environment)
@@ -556,12 +656,19 @@ namespace Yuki.Editor.HotUpdate
                 }
                 else
                 {
-                    bool canPatch = validEnv && validVersion && File.Exists(_stateFile);
+                    var selectedBaseline = _useManualStateFile ? null : GetSelectedBaseline();
+                    string resolvedState = selectedBaseline != null ? selectedBaseline.stateFilePath : _stateFile;
+                    bool canPatch = validEnv && validVersion && !string.IsNullOrWhiteSpace(resolvedState) && File.Exists(resolvedState);
                     using (new EditorGUI.DisabledScope(!canPatch))
                     {
                         if (GUILayout.Button("打热更包", GUILayout.Height(34f)))
                             HotUpdateBuildWorkflow.StartPatchBuild(
-                                environment, Path.GetFullPath(_stateFile), _compileDlls, autoPublish, _config.enablePreBuildCheck);
+                                environment,
+                                Path.GetFullPath(resolvedState),
+                                _compileDlls,
+                                autoPublish,
+                                _config.enablePreBuildCheck,
+                                selectedBaseline);
                     }
                 }
 

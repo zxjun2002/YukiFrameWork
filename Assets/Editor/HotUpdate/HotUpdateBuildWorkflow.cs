@@ -85,14 +85,33 @@ namespace Yuki.Editor.HotUpdate
             string stateFile,
             bool compileDlls,
             bool autoPublish,
-            bool runPreBuildCheck)
+            bool runPreBuildCheck,
+            HotUpdateBaselineRecord baseline = null)
         {
             var snapshot = environment?.Clone();
             QueueBuild(() =>
             {
+                var target = EditorUserBuildSettings.activeBuildTarget;
+                if (baseline != null && !string.IsNullOrWhiteSpace(baseline.version) &&
+                    !string.Equals(PlayerSettings.bundleVersion, baseline.version, StringComparison.Ordinal))
+                {
+                    PlayerSettings.bundleVersion = baseline.version;
+                }
+
                 string version = PlayerSettings.bundleVersion;
                 PrepareEnvironment(snapshot, version, runPreBuildCheck, requireIl2Cpp: false);
-                if (!File.Exists(stateFile)) throw new BuildFailedException("请选择已发布主包的内容状态文件。");
+
+                string resolvedStateFile = baseline != null && !string.IsNullOrWhiteSpace(baseline.stateFilePath)
+                    ? baseline.stateFilePath
+                    : stateFile;
+                if (string.IsNullOrWhiteSpace(resolvedStateFile) || !File.Exists(resolvedStateFile))
+                    throw new BuildFailedException("未找到可用的主包内容状态（addressables_content_state.bin），请先构建主包或手动指定。");
+
+                if (baseline != null && !baseline.isCurrentWorkspaceFallback)
+                {
+                    ShowStep($"恢复主包基线 v{baseline.version}", 0.1f);
+                    HotUpdateBaselineArchive.RestoreBaselineIfArchived(baseline, target);
+                }
 
                 bool willPublish = autoPublish && snapshot.publishMode == HotUpdatePublishMode.GitPush;
                 int totalSteps = (compileDlls ? 1 : 0) + 1 + (willPublish ? 1 : 0);
@@ -101,27 +120,27 @@ namespace Yuki.Editor.HotUpdate
                 if (compileDlls)
                 {
                     currentStep++;
-                    ShowStep($"{currentStep}/{totalSteps} 编译并检查补丁 DLL", 0.2f);
+                    ShowStep($"{currentStep}/{totalSteps} 编译并检查补丁 DLL", 0.25f);
                     HotUpdateBuild.CompileAndExportHotUpdate();
                 }
 
                 currentStep++;
                 ShowStep($"{currentStep}/{totalSteps} 构建内容补丁", 0.55f);
-                HotUpdateBuild.BuildContentUpdate(stateFile);
+                HotUpdateBuild.BuildContentUpdate(resolvedStateFile);
                 string remoteDir = GetRemoteOutputDirectory();
 
                 string publishedUrl = "";
-                string summary = $"热更包已构建（环境：{snapshot.name}），远程产物已就绪。";
+                string summary = $"热更包已构建（环境：{snapshot.name}，目标版本：v{version}），远程产物已就绪。";
                 if (willPublish)
                 {
                     currentStep++;
                     ShowStep($"{currentStep}/{totalSteps} 推送热更产物至 Git CDN", 0.85f);
                     var publishResult = HotUpdateGitPublisher.Publish(
-                        snapshot, remoteDir, version, EditorUserBuildSettings.activeBuildTarget, "patch");
+                        snapshot, remoteDir, version, target, "patch");
                     publishedUrl = publishResult.LiveUrl;
                     summary = publishResult.SkippedNoChanges
-                        ? $"热更包已构建（环境：{snapshot.name}），Git 远端产物无变更，跳过推送。"
-                        : $"热更包已构建并推送至 Git CDN（环境：{snapshot.name}，共同步 {publishResult.CopiedFileCount} 个文件）。";
+                        ? $"热更包已构建（环境：{snapshot.name}，v{version}），Git 远端产物无变更，跳过推送。"
+                        : $"热更包已构建并推送至 Git CDN（环境：{snapshot.name}，v{version}，同步 {publishResult.CopiedFileCount} 个文件）。";
                 }
 
                 SetStatus(summary, output: "", remoteOutput: remoteDir, publishedUrl: publishedUrl);
@@ -144,9 +163,23 @@ namespace Yuki.Editor.HotUpdate
                 ShowStep(step, 0.5f);
                 build();
                 string remoteDir = recordContentOutput ? GetRemoteOutputDirectory() : "";
-                SetStatus($"{step}完成（环境：{snapshot.name}）", output: "", remoteOutput: remoteDir);
+                string archivedState = "";
                 if (recordContentOutput)
-                    SessionState.SetString(ContentStateKey, ContentUpdateScript.GetContentStateDataPath(false) ?? "");
+                {
+                    try
+                    {
+                        var archived = HotUpdateBaselineArchive.ArchiveCurrentBaseline(
+                            snapshot.name, EditorUserBuildSettings.activeBuildTarget, version);
+                        archivedState = archived.stateFilePath;
+                    }
+                    catch
+                    {
+                        archivedState = ContentUpdateScript.GetContentStateDataPath(false) ?? "";
+                    }
+                }
+                SetStatus($"{step}完成（环境：{snapshot.name}）", output: "", remoteOutput: remoteDir);
+                if (!string.IsNullOrEmpty(archivedState))
+                    SessionState.SetString(ContentStateKey, archivedState);
             });
         }
 
@@ -228,6 +261,17 @@ namespace Yuki.Editor.HotUpdate
 
                 ShowStep($"2/{total} 构建 Addressables 资源", 0.45f);
                 HotUpdateBuild.BuildAddressables();
+                string archivedStatePath = ContentUpdateScript.GetContentStateDataPath(false) ?? "";
+                try
+                {
+                    var archived = HotUpdateBaselineArchive.ArchiveCurrentBaseline(
+                        environment.name, request.target, request.version);
+                    archivedStatePath = archived.stateFilePath;
+                }
+                catch (Exception ex)
+                {
+                    Debug.LogWarning($"[HotUpdate] 自动归档主包基线失败（不影响本次构建）：{ex.Message}");
+                }
                 string remoteDir = GetRemoteOutputDirectory();
                 string publishedUrl = "";
                 bool skippedPublish = false;
@@ -284,7 +328,7 @@ namespace Yuki.Editor.HotUpdate
                     summary = $"主包、Addressables 已构建并推送至 Git CDN（环境：{environment.name}，同步 {copiedCount} 个文件）。";
 
                 SetStatus(summary, output: outputDirectory, remoteOutput: remoteDir, publishedUrl: publishedUrl);
-                SessionState.SetString(ContentStateKey, ContentUpdateScript.GetContentStateDataPath(false) ?? "");
+                SessionState.SetString(ContentStateKey, archivedStatePath);
             });
         }
 

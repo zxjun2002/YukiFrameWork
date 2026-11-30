@@ -58,8 +58,8 @@ DLL 字节读取完成后由 `Assembly.Load` 加载成程序集。`DownloadDepen
   - **平台通用配置**：可直接编辑主版本号（同步写回 `PlayerSettings.bundleVersion`）、构建版本号（Android/iOS/macOS）与 Player 输出根目录。
   - **环境与 CDN 选择**：切换目标环境时自动创建/同步对应的 Addressables Profile（`Env_<环境名>`），并实时预览当前版本与平台解析后的构建目录和 CDN 地址。
   - **其他打包配置**：支持脚本后端检查/切换、IL2CPP 编译器配置、Development Build 及 Profiler/脚本调试子选项、打包前检查、打包后运行，以及「构建后自动推送 Git CDN」与手动一键推送。
-  - **新主包**：生成 DLL 和 AOT 元数据，等待 Unity 脚本编译和程序集重载，再构建 Addressables 和 IL2CPP Player（并按需自动推送远程产物）。Player 放在输出根目录下按环境、平台、版本和时间命名的子目录。
-  - **打热更包**：选择当时归档的 `addressables_content_state.bin`，恢复该主包基线后一键构建补丁并按需自动推送。
+  - **新主包**：生成 DLL 和 AOT 元数据，等待 Unity 脚本编译和程序集重载，再构建 Addressables 和 IL2CPP Player（并按需自动推送远程产物）。构建成功后会自动按「环境 / 平台 / 版本号」将 `addressables_content_state.bin`、`manifest.json` 及 AOT 基线归档至 `HybridCLRData/HotUpdateBaselines/Releases/`。Player 放在输出根目录下按环境、平台、版本和时间命名的子目录。
+  - **打热更包**：直接从「目标主包版本」下拉框选择已归档（或当前工程最新）的主包版本，自动定位 `.bin` 并恢复该版本基线后一键构建补丁并按需推送（亦保留手动指定外部 `.bin` 的高级开关）。
   - **单步工具**：可单独执行生成 DLL/AOT、仅构建 Addressables、仅编译检查补丁 DLL 或手动推送当前环境产物至 Git CDN。
 
 ## 首次主包

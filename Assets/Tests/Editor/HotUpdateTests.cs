@@ -190,6 +190,23 @@ public sealed class HotUpdateTests
         Assert.That(HotUpdatePackageInspector.FormatBytes(2048), Is.EqualTo("2.0 KB"));
         Assert.That(HotUpdatePackageInspector.FormatBytes(2 * 1024 * 1024), Is.EqualTo("2.00 MB"));
     }
+
+    [Test]
+    public void BaselineArchiveBuildsVersionedDirectoryAndLabel()
+    {
+        string dir = HotUpdateBaselineArchive.GetArchiveDirectory("Dev", BuildTarget.StandaloneWindows64, "0.2.0");
+        string normalized = dir.Replace('\\', '/');
+        Assert.That(normalized, Does.EndWith("HotUpdateBaselines/Releases/Dev/StandaloneWindows64/0.2.0"));
+
+        var record = new HotUpdateBaselineRecord
+        {
+            environmentName = "Dev",
+            version = "0.2.0",
+            createdAt = "2026-11-30 15:33",
+            isCurrentWorkspaceFallback = false
+        };
+        Assert.That(record.DisplayLabel, Is.EqualTo("[Dev] v0.2.0（已归档 · 2026-11-30 15:33）"));
+    }
 }
 
 internal static class InitializationProbe
