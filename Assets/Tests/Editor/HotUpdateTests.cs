@@ -172,6 +172,24 @@ public sealed class HotUpdateTests
             if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, true);
         }
     }
+
+    [Test]
+    public void ProjectScopeInspectorReportsRemoteContentGroup()
+    {
+        var scope = HotUpdatePackageInspector.InspectProjectScope();
+        Assert.That(scope.ContentGroupIsLocal, Is.False);
+        Assert.That(scope.RemoteAssets, Has.Some.Matches<ProjectAssetEntryInfo>(a => a.Address == "Scenes/Main"));
+        Assert.That(scope.RemoteAssets, Has.Some.Matches<ProjectAssetEntryInfo>(a => a.Address == "Config/ConfData"));
+        Assert.That(scope.RemoteAssets, Has.Some.Matches<ProjectAssetEntryInfo>(a => a.Address == "Panel/AUIPanel"));
+    }
+
+    [Test]
+    public void FormatsByteSizesHumanReadably()
+    {
+        Assert.That(HotUpdatePackageInspector.FormatBytes(512), Is.EqualTo("512 B"));
+        Assert.That(HotUpdatePackageInspector.FormatBytes(2048), Is.EqualTo("2.0 KB"));
+        Assert.That(HotUpdatePackageInspector.FormatBytes(2 * 1024 * 1024), Is.EqualTo("2.00 MB"));
+    }
 }
 
 internal static class InitializationProbe

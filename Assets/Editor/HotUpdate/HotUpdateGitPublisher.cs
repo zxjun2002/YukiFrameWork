@@ -35,6 +35,17 @@ namespace Yuki.Editor.HotUpdate
             return Path.GetFullPath(Path.Combine("Library", "HotUpdateGitCache", $"{repoName}-{hash}"));
         }
 
+        public static string RefreshCache(HotUpdateEnvironment environment)
+        {
+            HotUpdateEnvironmentConfig.ValidateEnvironment(environment);
+            if (environment.publishMode != HotUpdatePublishMode.GitPush)
+                throw new BuildFailedException($"环境「{environment.name}」未启用 Git 发布模式。");
+            EnsureGitAvailable();
+            string repoDir = GetCacheDirectory(environment.gitRepoUrl, environment.gitBranch);
+            PrepareRepository(repoDir, environment.gitRepoUrl.Trim(), environment.gitBranch.Trim());
+            return repoDir;
+        }
+
         public static HotUpdateGitPublishResult Publish(
             HotUpdateEnvironment environment,
             string sourceDirectory,

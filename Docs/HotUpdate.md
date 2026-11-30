@@ -48,9 +48,12 @@ DLL 字节读取完成后由 `Assembly.Load` 加载成程序集。`DownloadDepen
 
 ## 打包窗口
 
-从 `Tool → 打包` 打开（左侧分栏为 **Build** 与 **Setting**）。
+从 `Tool → 打包` 打开（左侧分栏为 **Build**、**Preview** 与 **Setting**）。
 
 - **Setting（环境与 CDN 配置）**：配置保存于 `Assets/Editor/HotUpdate/HotUpdateEnvironmentConfig.asset`，支持自由增删环境。默认预设 `Local`（本机静态服务）、`Dev`（GitHub Pages 开发环境）与 `Release`（GitHub Pages 正式环境）。每个环境独立配置 CDN 根地址、目录前缀、远程构建根目录、是否按主版本号隔离，以及是否启用 Git 自动推送（自动维护 `.nojekyll` 并在增量模式保留历史旧 bundle，本地 Git 缓存位于 `Library/HotUpdateGitCache`）。
+- **Preview（热更资产预览与线上包检视）**：
+  - **热更范围与漏打检查**：直接按编译器边界列出 `Config`/`Runtime`（可热更）与 `Main`（主包 AOT）的脚本清单、Addressables Remote/Local 资源清单，并自动巡检未注册的预制体或误设为本地路径的热更组（支持一键修复）。
+  - **已打包 / 线上包检视**：自动发现 `ServerData` 与 `Library/HotUpdateGitCache` 中所有已打过的包，支持拉取 Git 线上历史列表或直接通过 HTTP 拉取当前环境 CDN 实时 `catalog_<version>.json`，展开查看每个 `.bundle` 包含的具体资源，并与当前工程预期热更列表比对高亮漏打或路径错位。
 - **Build（打包构建）**：
   - **平台通用配置**：可直接编辑主版本号（同步写回 `PlayerSettings.bundleVersion`）、构建版本号（Android/iOS/macOS）与 Player 输出根目录。
   - **环境与 CDN 选择**：切换目标环境时自动创建/同步对应的 Addressables Profile（`Env_<环境名>`），并实时预览当前版本与平台解析后的构建目录和 CDN 地址。
@@ -69,7 +72,7 @@ DLL 字节读取完成后由 `Assembly.Load` 加载成程序集。`DownloadDepen
 
 手动分步时，在「单步构建」里先生成 DLL 与 AOT 元数据，等 Unity 编译结束后再构建 Addressables，最后用 Build Settings 构建 Player。Build Settings 仅包含 Bootstrap，SampleScene 在 Addressables 中。构建检查会校验程序集边界、平台、清单及 IL2CPP 配置。
 
-本机可用 `python -m http.server 8000 --directory ServerData` 提供远程资源。AOTDll 组使用主包本地路径，并设为静态内容。当前 HotUpdateDll 使用远程路径，HotUpdateContent 使用本地路径。需要远程更新业务资源时，在构建主包前将 HotUpdateContent 配置为远程路径。所有 DLL 均先复制为 `.bytes` 再导入 Unity，不会把原始 DLL 当成插件。
+本机可用 `python -m http.server 8000 --directory ServerData` 提供远程资源。AOTDll 组使用主包本地路径，并设为静态内容；HotUpdateDll 与 HotUpdateContent 均使用远程路径且按资源独立分包（PackSeparately），场景、UI 与配置表可直接随补丁远程热更。所有 DLL 均先复制为 `.bytes` 再导入 Unity，不会把原始 DLL 当成插件。
 
 ## 给已有主包发布补丁
 

@@ -72,6 +72,9 @@ namespace Yuki.Editor.HotUpdate
             GetOrCreateGroup(settings, HotGroup, true);
             GetOrCreateGroup(settings, AotGroup, false);
             GetOrCreateGroup(settings, ContentGroup, true);
+            EnsureGroupDelivery(settings, HotGroup, remote: true);
+            EnsureGroupDelivery(settings, AotGroup, remote: false);
+            EnsureGroupDelivery(settings, ContentGroup, remote: true);
             RegisterContent(settings, config);
 
             if (AssetDatabase.LoadAssetAtPath<SceneAsset>(HotUpdateSettings.BootstrapScenePath) == null)
@@ -107,6 +110,30 @@ namespace Yuki.Editor.HotUpdate
             if (label == HotUpdateSettings.HotfixLabel) entry.SetLabel(HotUpdateSettings.AotLabel, false);
             if (label == HotUpdateSettings.AotLabel) entry.SetLabel(HotUpdateSettings.HotfixLabel, false);
             settings.SetDirty(AddressableAssetSettings.ModificationEvent.EntryModified, entry, true, true);
+        }
+
+        public static void EnsureGroupDelivery(AddressableAssetSettings settings, string name, bool remote)
+        {
+            if (settings == null) return;
+            var group = settings.FindGroup(name);
+            if (group == null) return;
+            var bundle = group.GetSchema<BundledAssetGroupSchema>();
+            if (bundle != null)
+            {
+                bundle.BuildPath.SetVariableByName(settings, remote ? AddressableAssetSettings.kRemoteBuildPath : AddressableAssetSettings.kLocalBuildPath);
+                bundle.LoadPath.SetVariableByName(settings, remote ? AddressableAssetSettings.kRemoteLoadPath : AddressableAssetSettings.kLocalLoadPath);
+                bundle.BundleMode = BundledAssetGroupSchema.BundlePackingMode.PackSeparately;
+                bundle.RetryCount = 2;
+                bundle.Timeout = 30;
+                EditorUtility.SetDirty(bundle);
+            }
+            var contentUpdate = group.GetSchema<ContentUpdateGroupSchema>();
+            if (contentUpdate != null)
+            {
+                contentUpdate.StaticContent = !remote;
+                EditorUtility.SetDirty(contentUpdate);
+            }
+            EditorUtility.SetDirty(group);
         }
 
         private static void GetOrCreateGroup(AddressableAssetSettings settings, string name, bool remote)

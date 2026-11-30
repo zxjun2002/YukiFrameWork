@@ -70,6 +70,20 @@ MonoBehaviour:
         m_Value: '[UnityEngine.AddressableAssets.Addressables.BuildPath]/[BuildTarget]'
       - m_Id: dbe01579fb55ce149b27bdb15cbc5e31
         m_Value: '{UnityEngine.AddressableAssets.Addressables.RuntimePath}/[BuildTarget]'
+    - m_InheritedParent: 
+      m_Id: 8e5009c7f768db84584fe5db14bce993
+      m_ProfileName: Env_Dev
+      m_Values:
+      - m_Id: 0b0934a3802d25446890ec7919878f00
+        m_Value: ServerData/dev/[UnityEditor.PlayerSettings.bundleVersion]/[BuildTarget]
+      - m_Id: 5633c3dc17cdc4049ae60c5d04ddb0cc
+        m_Value: https://zxjun2002.github.io/yuki-hotupdate-cdn/dev/[UnityEditor.PlayerSettings.bundleVersion]/[BuildTarget]
+      - m_Id: 65b5fd2ef3028a54bbcc36b6fb4cce04
+        m_Value: '[UnityEditor.EditorUserBuildSettings.activeBuildTarget]'
+      - m_Id: 6a792738c250bcc469f91fb470a429f0
+        m_Value: '[UnityEngine.AddressableAssets.Addressables.BuildPath]/[BuildTarget]'
+      - m_Id: dbe01579fb55ce149b27bdb15cbc5e31
+        m_Value: '{UnityEngine.AddressableAssets.Addressables.RuntimePath}/[BuildTarget]'
     m_ProfileEntryNames:
     - m_Id: 0b0934a3802d25446890ec7919878f00
       m_Name: Remote.BuildPath
@@ -106,7 +120,7 @@ MonoBehaviour:
   - {fileID: 11400000, guid: 8a017f4ef822e83419662770cc834d17, type: 2}
   - {fileID: 11400000, guid: 44ab5c9c88bc0ba4a84a15e14d140375, type: 2}
   - {fileID: 11400000, guid: 9971e3f6cf5a3f64cbaed2c0c8246200, type: 2}
-  m_ActiveProfileId: 8b132cfe7285dee4e8e6546e274c8007
+  m_ActiveProfileId: 8e5009c7f768db84584fe5db14bce993
   m_HostingServicesManager:
     m_HostingServiceInfos: []
     m_Settings: {fileID: 11400000}

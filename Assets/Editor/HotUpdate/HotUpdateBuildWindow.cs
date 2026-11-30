@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using UnityEditor;
@@ -6,6 +7,7 @@ using UnityEditor.AddressableAssets;
 using UnityEditor.AddressableAssets.Settings;
 using UnityEditor.AddressableAssets.Settings.GroupSchemas;
 using UnityEngine;
+using Yuki.HotUpdate;
 
 namespace Yuki.Editor.HotUpdate
 {
@@ -13,6 +15,8 @@ namespace Yuki.Editor.HotUpdate
     {
         private const string StateFilePrefKey = "Yuki.HotUpdate.LastStateFile";
         private static readonly string[] BuildTypeLabels = { "新主包", "打热更包", "单步工具" };
+        private static readonly string[] PreviewTabLabels = { "热更范围与漏打检查", "已打包 / 线上包检视" };
+        private static readonly string[] BundleFilterLabels = { "全部 Bundle", "仅 Remote（可热更）", "仅 Local（主包内）" };
         private static readonly ScriptingImplementation[] SupportedBackends =
         {
             ScriptingImplementation.Mono2x,
@@ -23,28 +27,51 @@ namespace Yuki.Editor.HotUpdate
         private enum NavPage
         {
             Build = 0,
-            Setting = 1
+            Preview = 1,
+            Setting = 2
         }
 
         [SerializeField] private int _navPage;
         [SerializeField] private int _buildType;
+        [SerializeField] private int _previewTab;
+        [SerializeField] private int _bundleFilter;
         [SerializeField] private int _editingEnvIndex;
+        [SerializeField] private int _selectedPackageIndex;
         [SerializeField] private string _stateFile = "";
         [SerializeField] private bool _compileDlls = true;
+        [SerializeField] private bool _showGuideFoldout = true;
+        [SerializeField] private bool _showHotCodeFoldout = true;
+        [SerializeField] private bool _showRemoteAssetsFoldout = true;
+        [SerializeField] private bool _showLocalAssetsFoldout;
+        [SerializeField] private string _scopeSearch = "";
+        [SerializeField] private string _catalogSearch = "";
+
         private Vector2 _contentScroll;
+        private Vector2 _previewScroll;
         private Vector2 _settingScroll;
         private HotUpdateEnvironmentConfig _config;
+        private ProjectScopeReport _scopeReport;
+        private List<DiscoveredPackageSource> _discoveredPackages;
+        private CatalogInspectionReport _catalogReport;
+        private string _catalogStatusMessage;
+        private bool _catalogHasError;
+        private bool _fetchingOnline;
+        private readonly HashSet<string> _expandedBundles = new HashSet<string>(StringComparer.Ordinal);
+        private readonly HashSet<string> _expandedAssemblies = new HashSet<string>(StringComparer.Ordinal);
+
         private GUIStyle _sidebarItemStyle;
         private GUIStyle _sidebarItemSelectedStyle;
         private GUIStyle _sectionHeaderStyle;
         private GUIStyle _subHeaderStyle;
         private GUIStyle _badgeStyle;
+        private GUIStyle _tagRemoteStyle;
+        private GUIStyle _tagLocalStyle;
 
         [MenuItem("Tool/打包")]
         private static void Open()
         {
             var window = GetWindow<HotUpdateBuildWindow>("AutoBuild");
-            window.minSize = new Vector2(760f, 540f);
+            window.minSize = new Vector2(800f, 560f);
         }
 
         private void OnEnable()
@@ -69,10 +96,18 @@ namespace Yuki.Editor.HotUpdate
                 DrawVerticalDivider();
                 using (new EditorGUILayout.VerticalScope(GUILayout.ExpandWidth(true), GUILayout.ExpandHeight(true)))
                 {
-                    if ((NavPage)_navPage == NavPage.Build)
-                        DrawBuildPage(busy);
-                    else
-                        DrawSettingPage(busy);
+                    switch ((NavPage)_navPage)
+                    {
+                        case NavPage.Build:
+                            DrawBuildPage(busy);
+                            break;
+                        case NavPage.Preview:
+                            DrawPreviewPage(busy);
+                            break;
+                        default:
+                            DrawSettingPage(busy);
+                            break;
+                    }
                 }
             }
         }
@@ -85,6 +120,7 @@ namespace Yuki.Editor.HotUpdate
 
             EditorGUILayout.Space(6f);
             DrawNavButton(NavPage.Build, " Build", "d_Prefab Icon", "Prefab Icon");
+            DrawNavButton(NavPage.Preview, " Preview", "d_ViewToolOrbit", "Search Icon", "d_UnityEditor.InspectorWindow");
             DrawNavButton(NavPage.Setting, " Setting", "d_Settings", "Settings");
 
             GUILayout.FlexibleSpace();
@@ -97,6 +133,7 @@ namespace Yuki.Editor.HotUpdate
                 EditorGUILayout.LabelField($"平台：{EditorUserBuildSettings.activeBuildTarget}", EditorStyles.miniLabel);
                 EditorGUILayout.LabelField($"版本：{PlayerSettings.bundleVersion}", EditorStyles.miniLabel);
                 if (busy) EditorGUILayout.LabelField("状态：构建中…", EditorStyles.miniBoldLabel);
+                else if (_fetchingOnline) EditorGUILayout.LabelField("状态：拉取线上包…", EditorStyles.miniBoldLabel);
             }
             EditorGUILayout.Space(6f);
             EditorGUILayout.EndVertical();
@@ -123,6 +160,7 @@ namespace Yuki.Editor.HotUpdate
             {
                 _navPage = (int)page;
                 if (page == NavPage.Setting) SyncSelectedEnvIndex();
+                else if (page == NavPage.Preview) RefreshPreviewData(refreshCatalogList: _discoveredPackages == null);
             }
         }
 
@@ -363,6 +401,18 @@ namespace Yuki.Editor.HotUpdate
                 if (nextDebug != allowDebug) EditorUserBuildSettings.allowDebugging = nextDebug;
             }
 
+            var contentSchema = settings?.FindGroup(HotUpdateSetup.ContentGroup)?.GetSchema<BundledAssetGroupSchema>();
+            if (contentSchema != null && contentSchema.LoadPath.GetName(settings) == AddressableAssetSettings.kLocalLoadPath)
+            {
+                EditorGUILayout.Space(4f);
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    EditorGUILayout.HelpBox("HotUpdateContent 当前使用本地路径，场景、UI 和配置表随主包发布，无法远程热更。", MessageType.Warning);
+                    if (GUILayout.Button("改为 Remote", GUILayout.Width(92f), GUILayout.Height(36f)))
+                        FixContentGroupRemote();
+                }
+            }
+
             EditorGUILayout.Space(6f);
             using (new EditorGUILayout.HorizontalScope())
             {
@@ -415,10 +465,6 @@ namespace Yuki.Editor.HotUpdate
                 if (!File.Exists(HotUpdateSetup.ManifestPath) || !Directory.Exists(HotUpdateSetup.AotDirectory) ||
                     (_compileDlls && !Directory.Exists(HotUpdateBuild.GetAotBaselineDirectory(EditorUserBuildSettings.activeBuildTarget))))
                     EditorGUILayout.HelpBox("请先恢复对应主包的热更清单、AOT 导出和裁剪基线。", MessageType.Warning);
-
-                var content = settings?.FindGroup(HotUpdateSetup.ContentGroup)?.GetSchema<BundledAssetGroupSchema>();
-                if (content != null && content.LoadPath.GetName(settings) == AddressableAssetSettings.kLocalLoadPath)
-                    EditorGUILayout.HelpBox("HotUpdateContent 当前使用本地路径，场景、UI 和配置表随主包发布；若需远程热更资源，请先将该组切换为 Remote 路径。", MessageType.Warning);
             }
             else
             {
@@ -567,6 +613,400 @@ namespace Yuki.Editor.HotUpdate
                 if (GUILayout.Button("浏览器打开 CDN 根目录", GUILayout.Width(160f)))
                     Application.OpenURL(liveUrl);
             }
+        }
+
+        private void DrawPreviewPage(bool busy)
+        {
+            if (_scopeReport == null) RefreshPreviewData(refreshCatalogList: true);
+
+            _previewScroll = EditorGUILayout.BeginScrollView(_previewScroll);
+            EditorGUILayout.Space(8f);
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                GUILayout.Space(12f);
+                using (new EditorGUILayout.VerticalScope())
+                {
+                    DrawSectionHeader("热更资产预览与线上包检视");
+                    _previewTab = GUILayout.Toolbar(_previewTab, PreviewTabLabels, GUILayout.Height(26f));
+                    EditorGUILayout.Space(8f);
+
+                    if (_previewTab == 0)
+                        DrawProjectScopePreview(busy);
+                    else
+                        DrawCatalogInspectorPreview(busy);
+
+                    EditorGUILayout.Space(14f);
+                }
+                GUILayout.Space(12f);
+            }
+            EditorGUILayout.EndScrollView();
+        }
+
+        private void DrawProjectScopePreview(bool busy)
+        {
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                if (GUILayout.Button("重新扫描当前工程", GUILayout.Width(135f), GUILayout.Height(24f)))
+                    RefreshPreviewData(refreshCatalogList: false);
+                using (new EditorGUI.DisabledScope(busy))
+                {
+                    if (GUILayout.Button("自动补注册热更预制体与资源", GUILayout.Width(185f), GUILayout.Height(24f)))
+                        FixRegisterContentAssets();
+                }
+                GUILayout.FlexibleSpace();
+                EditorGUILayout.LabelField($"扫描时间：{_scopeReport.GeneratedAt:HH:mm:ss}", EditorStyles.miniLabel, GUILayout.Width(110f));
+            }
+
+            EditorGUILayout.Space(6f);
+            DrawHotUpdateCapabilityGuide();
+            EditorGUILayout.Space(8f);
+
+            // 巡检告警区
+            DrawSubHeader($"漏打与配置巡检（{(_scopeReport.Issues.Count == 0 ? "全部正常" : $"{_scopeReport.Issues.Count} 项需处理")}）");
+            if (_scopeReport.Issues.Count == 0)
+            {
+                EditorGUILayout.HelpBox("当前工程的热更分组、预制体、场景与配置表配置完整，未发现漏打风险。", MessageType.Info);
+            }
+            else
+            {
+                foreach (var issue in _scopeReport.Issues)
+                {
+                    var msgType = issue.Severity == AuditSeverity.Error
+                        ? MessageType.Error
+                        : (issue.Severity == AuditSeverity.Warning ? MessageType.Warning : MessageType.Info);
+                    using (new EditorGUILayout.HorizontalScope())
+                    {
+                        EditorGUILayout.HelpBox($"{issue.Title}\n{issue.Detail}", msgType);
+                        if (!string.IsNullOrEmpty(issue.FixActionId))
+                        {
+                            using (new EditorGUI.DisabledScope(busy))
+                            {
+                                if (GUILayout.Button("一键修复", GUILayout.Width(76f), GUILayout.Height(38f)))
+                                {
+                                    if (issue.FixActionId == "fix-content-remote") FixContentGroupRemote();
+                                    else if (issue.FixActionId == "fix-register-content") FixRegisterContentAssets();
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            EditorGUILayout.Space(8f);
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                _scopeSearch = EditorGUILayout.TextField("搜索资源/脚本", _scopeSearch);
+                if (!string.IsNullOrEmpty(_scopeSearch) && GUILayout.Button("清空", GUILayout.Width(48f)))
+                    _scopeSearch = "";
+            }
+
+            EditorGUILayout.Space(6f);
+            // 1. 代码程序集边界
+            _showHotCodeFoldout = EditorGUILayout.Foldout(_showHotCodeFoldout,
+                $"代码程序集边界（{_scopeReport.Assemblies.Count} 个核心程序集）", toggleOnLabelClick: true, EditorStyles.foldoutHeader);
+            if (_showHotCodeFoldout)
+            {
+                foreach (var asm in _scopeReport.Assemblies)
+                {
+                    var matchedScripts = FilterStrings(asm.SourceFiles, _scopeSearch);
+                    if (!string.IsNullOrEmpty(_scopeSearch) && matchedScripts.Count == 0 &&
+                        asm.AssemblyName.IndexOf(_scopeSearch, StringComparison.OrdinalIgnoreCase) < 0)
+                        continue;
+
+                    using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+                    {
+                        using (new EditorGUILayout.HorizontalScope())
+                        {
+                            bool expanded = _expandedAssemblies.Contains(asm.AssemblyName);
+                            bool nextExpanded = EditorGUILayout.Foldout(expanded, $"{asm.AssemblyName}.dll（{matchedScripts.Count} 个脚本）", true);
+                            if (nextExpanded != expanded)
+                            {
+                                if (nextExpanded) _expandedAssemblies.Add(asm.AssemblyName);
+                                else _expandedAssemblies.Remove(asm.AssemblyName);
+                            }
+                            GUILayout.Label(asm.IsHotUpdate ? "可热更" : "主包 AOT", asm.IsHotUpdate ? _tagRemoteStyle : _tagLocalStyle, GUILayout.Width(68f));
+                        }
+                        EditorGUILayout.LabelField(asm.DeliveryNote, EditorStyles.miniLabel);
+
+                        if (_expandedAssemblies.Contains(asm.AssemblyName))
+                        {
+                            using (new EditorGUI.IndentLevelScope())
+                            {
+                                foreach (string script in matchedScripts)
+                                {
+                                    using (new EditorGUILayout.HorizontalScope())
+                                    {
+                                        EditorGUILayout.LabelField(script, EditorStyles.miniLabel);
+                                        if (GUILayout.Button("定位", GUILayout.Width(44f), GUILayout.Height(16f)))
+                                            PingAsset(script);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            EditorGUILayout.Space(6f);
+            // 2. 可热更远端资源
+            var filteredRemote = FilterProjectAssets(_scopeReport.RemoteAssets, _scopeSearch);
+            long remoteBytes = filteredRemote.Sum(x => x.FileSizeBytes);
+            _showRemoteAssetsFoldout = EditorGUILayout.Foldout(_showRemoteAssetsFoldout,
+                $"可热更资源 · Remote 组（{filteredRemote.Count} 项，源文件 {HotUpdatePackageInspector.FormatBytes(remoteBytes)}）",
+                toggleOnLabelClick: true, EditorStyles.foldoutHeader);
+            if (_showRemoteAssetsFoldout)
+                DrawProjectAssetList(filteredRemote, "当前没有配置为 Remote 的资源。");
+
+            EditorGUILayout.Space(6f);
+            // 3. 主包固定本地资源
+            var filteredLocal = FilterProjectAssets(_scopeReport.LocalAssets, _scopeSearch);
+            long localBytes = filteredLocal.Sum(x => x.FileSizeBytes);
+            _showLocalAssetsFoldout = EditorGUILayout.Foldout(_showLocalAssetsFoldout,
+                $"主包固定资源 · Local 组（{filteredLocal.Count} 项，源文件 {HotUpdatePackageInspector.FormatBytes(localBytes)}）",
+                toggleOnLabelClick: true, EditorStyles.foldoutHeader);
+            if (_showLocalAssetsFoldout)
+                DrawProjectAssetList(filteredLocal, "没有 Local 组资源。");
+        }
+
+        private void DrawHotUpdateCapabilityGuide()
+        {
+            _showGuideFoldout = EditorGUILayout.Foldout(_showGuideFoldout, "速查：本工程哪些内容能热更、哪些必须发新主包？", toggleOnLabelClick: true, EditorStyles.foldoutHeader);
+            if (!_showGuideFoldout) return;
+
+            using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+            {
+                EditorGUILayout.LabelField("【可直接发补丁热更】", EditorStyles.boldLabel);
+                EditorGUILayout.LabelField("• 代码：Config 程序集（配置结构）、Runtime 程序集（业务逻辑、Domain、业务 UI 面板、协议、ConfigTable）", EditorStyles.wordWrappedMiniLabel);
+                EditorGUILayout.LabelField("• 资源：所有位于 Remote 分组（HotUpdateContent / HotUpdateDll）中的资源——SampleScene 场景、ConfData 配置表、UI 预制体、图片/材质/音效等（且该组 StaticContent 须关闭）", EditorStyles.wordWrappedMiniLabel);
+                EditorGUILayout.Space(4f);
+                EditorGUILayout.LabelField("【必须重新构建并安装新主包】", EditorStyles.boldLabel);
+                EditorGUILayout.LabelField("• Main 程序集代码（启动器 HotUpdateLoader、IoC、EventCenter、UIManager、HttpModule、SaveModule、BehaviorTree 等所有带 Main.asmref 的目录）", EditorStyles.wordWrappedMiniLabel);
+                EditorGUILayout.LabelField("• 首场景 Bootstrap.unity、AOTDll 补充元数据基线、原生插件（如 SQLCipher .dll/.so）、Unity/HybridCLR 版本或新增了主包裁剪后不存在的 AOT 泛型/类型", EditorStyles.wordWrappedMiniLabel);
+            }
+        }
+
+        private void DrawProjectAssetList(List<ProjectAssetEntryInfo> items, string emptyHint)
+        {
+            if (items.Count == 0)
+            {
+                EditorGUILayout.HelpBox(emptyHint, MessageType.Info);
+                return;
+            }
+
+            foreach (var group in items.GroupBy(x => x.GroupName))
+            {
+                using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+                {
+                    EditorGUILayout.LabelField($"分组：{group.Key}（{group.Count()} 项）", EditorStyles.boldLabel);
+                    foreach (var item in group)
+                    {
+                        using (new EditorGUILayout.HorizontalScope())
+                        {
+                            GUILayout.Label(item.IsRemote ? "Remote" : "Local", item.IsRemote ? _tagRemoteStyle : _tagLocalStyle, GUILayout.Width(54f));
+                            EditorGUILayout.LabelField(item.Address, GUILayout.MinWidth(170f));
+                            EditorGUILayout.LabelField(item.AssetTypeName, EditorStyles.miniLabel, GUILayout.Width(80f));
+                            string labelText = item.Labels.Length > 0 ? "[" + string.Join(",", item.Labels) + "]" : "";
+                            EditorGUILayout.LabelField(labelText, EditorStyles.miniLabel, GUILayout.Width(80f));
+                            EditorGUILayout.LabelField(HotUpdatePackageInspector.FormatBytes(item.FileSizeBytes), EditorStyles.miniLabel, GUILayout.Width(64f));
+                            if (GUILayout.Button("定位", GUILayout.Width(44f), GUILayout.Height(18f)))
+                                PingAsset(item.AssetPath);
+                        }
+                        EditorGUILayout.LabelField("    " + item.AssetPath, EditorStyles.miniLabel);
+                    }
+                }
+            }
+        }
+
+        private void DrawCatalogInspectorPreview(bool busy)
+        {
+            var env = _config.GetSelectedEnvironment();
+            var target = EditorUserBuildSettings.activeBuildTarget;
+            string version = PlayerSettings.bundleVersion;
+
+            using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+            {
+                EditorGUILayout.LabelField("选择要检视的已构建包或线上 CDN 包", EditorStyles.boldLabel);
+
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    if (GUILayout.Button("刷新本地/缓存包列表", GUILayout.Width(145f), GUILayout.Height(24f)))
+                        RefreshDiscoveredPackages();
+
+                    bool canSyncGit = !busy && env != null && env.publishMode == HotUpdatePublishMode.GitPush &&
+                                      string.IsNullOrEmpty(TryValidate(() => HotUpdateEnvironmentConfig.ValidateEnvironment(env, _config.environments)));
+                    using (new EditorGUI.DisabledScope(!canSyncGit))
+                    {
+                        if (GUILayout.Button("拉取 Git 线上历史列表", GUILayout.Width(148f), GUILayout.Height(24f)))
+                            SyncGitCacheForPreview(env);
+                    }
+
+                    bool canFetchOnline = !_fetchingOnline && env != null &&
+                                          string.IsNullOrEmpty(TryValidate(() => HotUpdateEnvironmentConfig.ValidateEnvironment(env, _config.environments))) &&
+                                          string.IsNullOrEmpty(TryValidate(() => HotUpdateEnvironmentConfig.ValidateVersion(version)));
+                    using (new EditorGUI.DisabledScope(!canFetchOnline))
+                    {
+                        if (GUILayout.Button(_fetchingOnline ? "正在拉取线上 CDN…" : $"在线拉取当前 CDN（{env?.name} / v{version}）", GUILayout.Height(24f)))
+                            FetchOnlineCatalog(env, version, target);
+                    }
+                }
+
+                EditorGUILayout.Space(4f);
+                if (_discoveredPackages == null || _discoveredPackages.Count == 0)
+                {
+                    EditorGUILayout.HelpBox("暂未在 ServerData 或 Git 缓存中发现 catalog_*.json。可以先构建一次，或点击「在线拉取当前 CDN」/「拉取 Git 线上历史列表」。", MessageType.Info);
+                }
+                else
+                {
+                    string[] labels = _discoveredPackages.Select(p => p.DisplayName).ToArray();
+                    _selectedPackageIndex = Mathf.Clamp(_selectedPackageIndex, 0, _discoveredPackages.Count - 1);
+                    using (new EditorGUILayout.HorizontalScope())
+                    {
+                        _selectedPackageIndex = EditorGUILayout.Popup("已发现的包", _selectedPackageIndex, labels);
+                        if (GUILayout.Button("解析此包", GUILayout.Width(76f)))
+                            InspectSelectedDiscoveredPackage();
+                        if (GUILayout.Button("打开目录", GUILayout.Width(70f)))
+                            EditorUtility.RevealInFinder(_discoveredPackages[_selectedPackageIndex].PackageDirectory);
+                    }
+                }
+            }
+
+            if (!string.IsNullOrEmpty(_catalogStatusMessage))
+                EditorGUILayout.HelpBox(_catalogStatusMessage, _catalogHasError ? MessageType.Error : MessageType.Info);
+
+            if (_catalogReport == null) return;
+
+            EditorGUILayout.Space(6f);
+            using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+            {
+                EditorGUILayout.LabelField($"包来源：{_catalogReport.SourceLabel}", EditorStyles.boldLabel);
+                DrawSelectablePath("Catalog 位置", _catalogReport.CatalogLocation);
+                EditorGUILayout.LabelField(
+                    $"BuildHash：{_catalogReport.BuildResultHash}   |   " +
+                    $"Remote 包：{_catalogReport.RemoteBundleCount} 个（{HotUpdatePackageInspector.FormatBytes(_catalogReport.RemoteTotalBytes)}）   |   " +
+                    $"Local 包：{_catalogReport.LocalBundleCount} 个（{HotUpdatePackageInspector.FormatBytes(_catalogReport.LocalTotalBytes)}）   |   " +
+                    $"总资源条目：{_catalogReport.TotalAssetCount}",
+                    EditorStyles.miniLabel);
+            }
+
+            // 漏打与路径错位对比结果
+            EditorGUILayout.Space(6f);
+            DrawSubHeader($"与当前工程预期热更资源的对比结果（{(_catalogReport.ComparisonFindings.Count == 0 ? "完全匹配，无漏打" : $"{_catalogReport.ComparisonFindings.Count} 项异常")}）");
+            if (_catalogReport.ComparisonFindings.Count == 0)
+            {
+                EditorGUILayout.HelpBox("当前工程中所有预期热更的 Remote 资源均已正确打入此包的 Remote Bundle。", MessageType.Info);
+            }
+            else
+            {
+                foreach (var finding in _catalogReport.ComparisonFindings)
+                {
+                    var msgType = finding.Severity == AuditSeverity.Error ? MessageType.Error : MessageType.Warning;
+                    using (new EditorGUILayout.HorizontalScope())
+                    {
+                        EditorGUILayout.HelpBox($"[{finding.Address}] {finding.Reason}\n{finding.AssetPath}", msgType);
+                        if (!string.IsNullOrEmpty(finding.AssetPath) && File.Exists(finding.AssetPath))
+                        {
+                            if (GUILayout.Button("定位", GUILayout.Width(48f), GUILayout.Height(36f)))
+                                PingAsset(finding.AssetPath);
+                        }
+                    }
+                }
+            }
+
+            // Bundle 与内部资源明细
+            EditorGUILayout.Space(8f);
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                _bundleFilter = GUILayout.Toolbar(_bundleFilter, BundleFilterLabels, GUILayout.Height(22f));
+                if (GUILayout.Button("全部展开", GUILayout.Width(68f), GUILayout.Height(22f)))
+                {
+                    foreach (var b in _catalogReport.Bundles) _expandedBundles.Add(b.BundleKey);
+                }
+                if (GUILayout.Button("全部折叠", GUILayout.Width(68f), GUILayout.Height(22f)))
+                {
+                    _expandedBundles.Clear();
+                }
+            }
+
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                _catalogSearch = EditorGUILayout.TextField("搜索 Bundle 或资源", _catalogSearch);
+                if (!string.IsNullOrEmpty(_catalogSearch) && GUILayout.Button("清空", GUILayout.Width(48f)))
+                    _catalogSearch = "";
+            }
+
+            EditorGUILayout.Space(4f);
+            int shownBundles = 0;
+            foreach (var bundle in _catalogReport.Bundles)
+            {
+                if (_bundleFilter == 1 && !bundle.IsRemote) continue;
+                if (_bundleFilter == 2 && bundle.IsRemote) continue;
+
+                bool bundleMatches = string.IsNullOrEmpty(_catalogSearch) ||
+                                     bundle.FileName.IndexOf(_catalogSearch, StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                     bundle.InternalId.IndexOf(_catalogSearch, StringComparison.OrdinalIgnoreCase) >= 0;
+                var visibleAssets = bundleMatches
+                    ? bundle.Assets
+                    : bundle.Assets.Where(a =>
+                        a.PrimaryKey.IndexOf(_catalogSearch, StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        a.InternalId.IndexOf(_catalogSearch, StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        a.Labels.Any(l => l.IndexOf(_catalogSearch, StringComparison.OrdinalIgnoreCase) >= 0)).ToList();
+
+                if (!bundleMatches && visibleAssets.Count == 0) continue;
+                shownBundles++;
+
+                using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+                {
+                    using (new EditorGUILayout.HorizontalScope())
+                    {
+                        bool expanded = _expandedBundles.Contains(bundle.BundleKey);
+                        string title = $"{bundle.FileName}  （{bundle.Assets.Count} 项资源 · {HotUpdatePackageInspector.FormatBytes(bundle.BundleSizeBytes)}）";
+                        bool nextExpanded = EditorGUILayout.Foldout(expanded, title, true);
+                        if (nextExpanded != expanded)
+                        {
+                            if (nextExpanded) _expandedBundles.Add(bundle.BundleKey);
+                            else _expandedBundles.Remove(bundle.BundleKey);
+                        }
+                        GUILayout.Label(bundle.IsRemote ? "Remote" : "Local", bundle.IsRemote ? _tagRemoteStyle : _tagLocalStyle, GUILayout.Width(54f));
+                    }
+
+                    if (_expandedBundles.Contains(bundle.BundleKey))
+                    {
+                        EditorGUILayout.LabelField($"加载路径：{bundle.InternalId}", EditorStyles.miniLabel);
+                        if (!string.IsNullOrEmpty(bundle.Hash))
+                            EditorGUILayout.LabelField($"Bundle Hash：{bundle.Hash}", EditorStyles.miniLabel);
+
+                        if (visibleAssets.Count == 0)
+                        {
+                            EditorGUILayout.LabelField("    （依赖/内置着色器或无显式 Address 条目的 Bundle）", EditorStyles.miniLabel);
+                        }
+                        else
+                        {
+                            using (new EditorGUI.IndentLevelScope())
+                            {
+                                foreach (var asset in visibleAssets)
+                                {
+                                    using (new EditorGUILayout.HorizontalScope())
+                                    {
+                                        EditorGUILayout.LabelField(asset.PrimaryKey, GUILayout.MinWidth(180f));
+                                        EditorGUILayout.LabelField(asset.ResourceTypeName, EditorStyles.miniLabel, GUILayout.Width(95f));
+                                        string labelText = asset.Labels.Count > 0 ? "[" + string.Join(",", asset.Labels) + "]" : "";
+                                        EditorGUILayout.LabelField(labelText, EditorStyles.miniLabel, GUILayout.Width(80f));
+                                        if (asset.InternalId.StartsWith("Assets/", StringComparison.OrdinalIgnoreCase) && File.Exists(asset.InternalId))
+                                        {
+                                            if (GUILayout.Button("定位", GUILayout.Width(44f), GUILayout.Height(16f)))
+                                                PingAsset(asset.InternalId);
+                                        }
+                                    }
+                                    EditorGUILayout.LabelField("    " + asset.InternalId, EditorStyles.miniLabel);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (shownBundles == 0)
+                EditorGUILayout.HelpBox("当前筛选条件下没有匹配的 Bundle。", MessageType.Info);
         }
 
         private void DrawSettingPage(bool busy)
@@ -728,6 +1168,147 @@ namespace Yuki.Editor.HotUpdate
             }
         }
 
+        private void RefreshPreviewData(bool refreshCatalogList)
+        {
+            _scopeReport = HotUpdatePackageInspector.InspectProjectScope();
+            if (refreshCatalogList) RefreshDiscoveredPackages();
+        }
+
+        private void RefreshDiscoveredPackages()
+        {
+            _discoveredPackages = HotUpdatePackageInspector.DiscoverPackages(_config);
+            if (_discoveredPackages.Count > 0 && _catalogReport == null)
+            {
+                _selectedPackageIndex = 0;
+                InspectSelectedDiscoveredPackage();
+            }
+        }
+
+        private void InspectSelectedDiscoveredPackage()
+        {
+            if (_discoveredPackages == null || _discoveredPackages.Count == 0) return;
+            var source = _discoveredPackages[Mathf.Clamp(_selectedPackageIndex, 0, _discoveredPackages.Count - 1)];
+            try
+            {
+                _scopeReport = HotUpdatePackageInspector.InspectProjectScope();
+                _catalogReport = HotUpdatePackageInspector.InspectCatalogFile(source.CatalogPath, source.DisplayName, _scopeReport);
+                _catalogStatusMessage = null;
+                _catalogHasError = false;
+                ExpandRemoteBundles(_catalogReport);
+            }
+            catch (Exception ex)
+            {
+                _catalogStatusMessage = $"解析包失败：{ex.Message}";
+                _catalogHasError = true;
+            }
+        }
+
+        private void SyncGitCacheForPreview(HotUpdateEnvironment environment)
+        {
+            try
+            {
+                EditorUtility.DisplayProgressBar("热更预览", "正在从 Git 远端同步线上历史包索引…", 0.5f);
+                HotUpdateGitPublisher.RefreshCache(environment);
+                RefreshDiscoveredPackages();
+                _catalogStatusMessage = $"已同步 Git 远端分支「{environment.gitBranch}」，共发现 {_discoveredPackages.Count} 个可检视的包。";
+                _catalogHasError = false;
+            }
+            catch (Exception ex)
+            {
+                _catalogStatusMessage = $"同步 Git 远端失败：{ex.Message}";
+                _catalogHasError = true;
+            }
+            finally
+            {
+                EditorUtility.ClearProgressBar();
+            }
+        }
+
+        private async void FetchOnlineCatalog(HotUpdateEnvironment environment, string version, BuildTarget target)
+        {
+            _fetchingOnline = true;
+            _catalogStatusMessage = $"正在从线上 CDN 拉取 catalog_{version}.json…";
+            _catalogHasError = false;
+            Repaint();
+            try
+            {
+                _scopeReport = HotUpdatePackageInspector.InspectProjectScope();
+                var report = await HotUpdatePackageInspector.FetchOnlineCatalogAsync(environment, version, target, _scopeReport);
+                _catalogReport = report;
+                _catalogStatusMessage = $"已成功拉取线上实时 Catalog（{report.InspectedAt:HH:mm:ss}）。";
+                _catalogHasError = false;
+                ExpandRemoteBundles(_catalogReport);
+            }
+            catch (Exception ex)
+            {
+                _catalogStatusMessage = ex.Message;
+                _catalogHasError = true;
+            }
+            finally
+            {
+                _fetchingOnline = false;
+                Repaint();
+            }
+        }
+
+        private void ExpandRemoteBundles(CatalogInspectionReport report)
+        {
+            _expandedBundles.Clear();
+            if (report == null) return;
+            foreach (var b in report.Bundles.Where(x => x.IsRemote))
+                _expandedBundles.Add(b.BundleKey);
+        }
+
+        private void FixContentGroupRemote()
+        {
+            var settings = AddressableAssetSettingsDefaultObject.Settings;
+            if (settings == null) return;
+            HotUpdateSetup.EnsureGroupDelivery(settings, HotUpdateSetup.ContentGroup, remote: true);
+            HotUpdateSetup.EnsureGroupDelivery(settings, HotUpdateSetup.HotGroup, remote: true);
+            AssetDatabase.SaveAssets();
+            RefreshPreviewData(refreshCatalogList: false);
+            Debug.Log("[HotUpdate] 已将 HotUpdateContent 与 HotUpdateDll 切换为 Remote 路径（独立分包、关闭 StaticContent）。");
+        }
+
+        private void FixRegisterContentAssets()
+        {
+            var settings = AddressableAssetSettingsDefaultObject.Settings;
+            var hotSettings = AssetDatabase.LoadAssetAtPath<HotUpdateSettings>(HotUpdateSettings.AssetPath);
+            if (settings == null || hotSettings == null) return;
+            HotUpdateSetup.RegisterContent(settings, hotSettings);
+            AssetDatabase.SaveAssets();
+            RefreshPreviewData(refreshCatalogList: false);
+            Debug.Log("[HotUpdate] 已自动补注册 SampleScene、ConfData 及 Assets/HotUpdateAssets/Prefabs 下全部预制体。");
+        }
+
+        private static List<string> FilterStrings(string[] source, string keyword)
+        {
+            if (source == null) return new List<string>();
+            if (string.IsNullOrWhiteSpace(keyword)) return source.ToList();
+            return source.Where(s => s.IndexOf(keyword, StringComparison.OrdinalIgnoreCase) >= 0).ToList();
+        }
+
+        private static List<ProjectAssetEntryInfo> FilterProjectAssets(List<ProjectAssetEntryInfo> source, string keyword)
+        {
+            if (source == null) return new List<ProjectAssetEntryInfo>();
+            if (string.IsNullOrWhiteSpace(keyword)) return source;
+            return source.Where(item =>
+                item.Address.IndexOf(keyword, StringComparison.OrdinalIgnoreCase) >= 0 ||
+                item.AssetPath.IndexOf(keyword, StringComparison.OrdinalIgnoreCase) >= 0 ||
+                item.GroupName.IndexOf(keyword, StringComparison.OrdinalIgnoreCase) >= 0 ||
+                item.Labels.Any(l => l.IndexOf(keyword, StringComparison.OrdinalIgnoreCase) >= 0)).ToList();
+        }
+
+        private static void PingAsset(string assetPath)
+        {
+            var obj = AssetDatabase.LoadMainAssetAtPath(assetPath);
+            if (obj != null)
+            {
+                EditorGUIUtility.PingObject(obj);
+                Selection.activeObject = obj;
+            }
+        }
+
         private void SyncSelectedEnvIndex()
         {
             if (_config == null || _config.environments == null || _config.environments.Count == 0)
@@ -829,6 +1410,18 @@ namespace Yuki.Editor.HotUpdate
             {
                 fontSize = 13
             };
+            _tagRemoteStyle = new GUIStyle(EditorStyles.miniButton)
+            {
+                alignment = TextAnchor.MiddleCenter,
+                fontStyle = FontStyle.Bold
+            };
+            _tagRemoteStyle.normal.textColor = EditorGUIUtility.isProSkin ? new Color(0.45f, 0.9f, 0.55f) : new Color(0.08f, 0.45f, 0.18f);
+
+            _tagLocalStyle = new GUIStyle(EditorStyles.miniButton)
+            {
+                alignment = TextAnchor.MiddleCenter
+            };
+            _tagLocalStyle.normal.textColor = EditorGUIUtility.isProSkin ? new Color(0.95f, 0.78f, 0.35f) : new Color(0.55f, 0.35f, 0.05f);
         }
     }
 }
