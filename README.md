@@ -14,7 +14,7 @@
 10. 基于 UnityWebRequest 的 Http 网络通信框架
 11. Proto 序列化器
 12. 基于 Lean Localization 的多语言解决方案
-13. 基于 UnityWebSocket 的长连接通信模块，与 HTTP 共用响应 Handler（[使用方式](#websocket-长连接)）
+13. 基于 UnityWebSocket 的长连接通信模块，与 HTTP 共用响应 Handler（[使用说明](Docs/WebSocket.md)）
 14. 行为树 AI 自编写架构
 15. 基于 EnhancedScroller 的混合列表解决方案
 16. 基于Behavior Designer的节点式可配置新手引导方案（进行中）
@@ -25,19 +25,3 @@
 
 #### 软件架构
 随心所欲,想到什么做什么
-
-#### WebSocket 长连接
-
-在 IoC 初始化后，从 Unity 主线程按需连接。`url` 由调用方传入，格式为 `ws://` 或 `wss://`。
-
-```csharp
-var socket = IoCHelper.Instance.GetBean<WebSocketAppService>();
-await socket.ConnectAsync(url);
-socket.SendWebSocketReq(new Login_RequestHandler(1, "Yuki"));
-```
-
-`SendWebSocketReq` 将消息交给连接发送。响应和服务端推送到达时，按 `api_id` 分发给 HTTP 共用的 `IResponseHandler<GameBase_Rsp>`。连接用完后调用 `socket.Disconnect()`。
-
-当前使用暂定的 JSON 文本协议。请求格式为 `{"api_id":1000,"data":{"pid":"1","name":"Yuki"}}`，其中 `data` 由现有 Protobuf JSON 格式化器生成。接收格式沿用 `GameBase_Rsp` 的 `api_id`、`typ` 和 `data`，支持单个对象或对象数组。服务端协议确定后，可在 `WebSocketAppService` 调整报文格式。
-
-传输层位于 `Main`，首次启用需要构建新主包。响应分发和业务 Handler 位于 `Runtime`，可以走代码热更。
