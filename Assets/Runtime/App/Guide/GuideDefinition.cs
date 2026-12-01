@@ -17,13 +17,13 @@ namespace Yuki.Guide
         [SerializeField] private ExternalBehaviorTree tree;
         [SerializeField] private GuideMode mode;
         [SerializeField, Min(0f)] private float skipAfterSeconds = 15f;
-        [SerializeField] private List<TutorialCondition> beforeConditions = new();
-        [SerializeField] private List<TutorialCondition> runtimeConditions = new();
+        [SerializeField] private List<ScriptableObject> beforeConditions = new();
+        [SerializeField] private List<ScriptableObject> runtimeConditions = new();
 
         public ExternalBehaviorTree Tree => tree;
         public GuideMode Mode => mode;
         public float SkipAfterSeconds => skipAfterSeconds;
-        public IReadOnlyList<TutorialCondition> BeforeConditions => beforeConditions;
-        public IReadOnlyList<TutorialCondition> RuntimeConditions => runtimeConditions;
+        public IReadOnlyList<ScriptableObject> BeforeConditions => beforeConditions;
+        public IReadOnlyList<ScriptableObject> RuntimeConditions => runtimeConditions;
     }
 }

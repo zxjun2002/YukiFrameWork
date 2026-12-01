@@ -13,6 +13,7 @@ using BDTree = BehaviorDesigner.Runtime.BehaviorTree;
 
 namespace Yuki.Guide
 {
+    [AddComponentMenu("Yuki/Tutorial Manager")]
     [DisallowMultipleComponent]
     [DefaultExecutionOrder(-500)]
     public sealed class TutorialManager : MonoBehaviour
@@ -30,7 +31,7 @@ namespace Yuki.Guide
             public GuideDefinition Definition;
             public BDTree Tree;
             public PnlTutorial Panel;
-            public string InitialAddress;
+            public string Address;
             public bool OpeningPanel;
             public bool Finishing;
             public int SceneHandle;
@@ -47,29 +48,10 @@ namespace Yuki.Guide
         public static TutorialManager Instance { get; private set; }
         public bool IsRunning => _run != null;
         public GuideDefinition CurrentTutorial => _run?.Definition;
-        public string CurrentAddress => _run?.InitialAddress;
-        public string LastTutorial { get; private set; }
-        public GuideResult? LastResult { get; private set; }
-        public string LastFailedCondition { get; private set; }
+        public string CurrentTutorialAddress => _run?.Address;
         public bool BlocksGameplayInput => _run?.Tree && _run.Definition.Mode == GuideMode.Forced && _run.Result == null;
         public bool CanSkip => _run?.Tree && _run.Result == null &&
                                Time.unscaledTime - _run.LastProgress >= _run.Definition.SkipAfterSeconds;
-
-        public string CurrentStep
-        {
-            get
-            {
-                if (_run == null) return "空闲";
-                if (!_run.Definition) return "加载教程";
-                if (_run.OpeningPanel) return "加载引导面板";
-                if (_run.Tree)
-                {
-                    var tasks = _run.Tree.GetActiveTasks();
-                    if (tasks?.Count > 0) return tasks[tasks.Count - 1].FriendlyName;
-                }
-                return "准备步骤";
-            }
-        }
 
         internal bool IsWeak => _run?.Definition?.Mode == GuideMode.Weak;
         internal GuideContext Context => _run?.Context;
@@ -103,7 +85,7 @@ namespace Yuki.Guide
         {
             return Play(context, cancellation, run =>
             {
-                run.InitialAddress = address;
+                run.Address = address;
                 run.Asset = Addressables.LoadAssetAsync<GuideDefinition>(address);
                 // Update polls the handle so all exits release it through the same path.
             });
@@ -142,7 +124,6 @@ namespace Yuki.Guide
                 SceneHandle = SceneManager.GetActiveScene().handle
             };
             _run = run;
-            LastFailedCondition = null;
             try { start(run); }
             catch (Exception error) { Fail(error); }
             return run.Completion.Task;
@@ -273,12 +254,11 @@ namespace Yuki.Guide
             if (_run != null && !_run.Result.HasValue) _run.Result = result;
         }
 
-        private bool CheckConditions(Run run, IReadOnlyList<TutorialCondition> conditions, GuideResult failure)
+        private bool CheckConditions(Run run, IReadOnlyList<ScriptableObject> conditions, GuideResult failure)
         {
-            foreach (var condition in conditions)
+            foreach (var asset in conditions)
             {
-                if (condition && condition.Evaluate(run.Context)) continue;
-                LastFailedCondition = condition ? condition.name : "条件资源缺失";
+                if (asset && asset is ICondition condition && condition.CanRun(run.Context)) continue;
                 RequestStop(failure);
                 return false;
             }
@@ -323,8 +303,6 @@ namespace Yuki.Guide
             var run = _run;
             if (run?.Result == null || run.OpeningPanel || run.Finishing) return;
             run.Finishing = true;
-            LastTutorial = run.Definition ? run.Definition.name : run.InitialAddress;
-            LastResult = run.Result;
             try
             {
                 if (run.Tree)

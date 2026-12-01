@@ -7,31 +7,40 @@ using Yuki.Guide;
 [CustomEditor(typeof(TutorialManager))]
 internal sealed class TutorialManagerEditor : Editor
 {
+    private const string SelectedTutorialKey = "Yuki.TutorialManager.SelectedTutorial";
     private GuideDefinition _selectedTutorial;
+
+    private void OnEnable()
+    {
+        string guid = SessionState.GetString(SelectedTutorialKey, string.Empty);
+        if (!string.IsNullOrEmpty(guid))
+            _selectedTutorial = AssetDatabase.LoadAssetAtPath<GuideDefinition>(AssetDatabase.GUIDToAssetPath(guid));
+    }
 
     public override bool RequiresConstantRepaint() => Application.isPlaying;
 
     public override void OnInspectorGUI()
     {
         var manager = (TutorialManager)target;
-        using (new EditorGUI.DisabledScope(true))
+        if (manager.CurrentTutorial)
         {
-            EditorGUILayout.ObjectField("当前教程", manager.CurrentTutorial, typeof(GuideDefinition), false);
-            if (!string.IsNullOrEmpty(manager.CurrentAddress))
-                EditorGUILayout.TextField("当前地址", manager.CurrentAddress);
-            EditorGUILayout.TextField("当前步骤", manager.CurrentStep ?? string.Empty);
-            EditorGUILayout.Toggle("可跳过", manager.CanSkip);
-            EditorGUILayout.TextField("上次教程", manager.LastTutorial ?? string.Empty);
-            EditorGUILayout.TextField("上次结果", manager.LastResult?.ToString() ?? string.Empty);
-            if (!string.IsNullOrEmpty(manager.LastFailedCondition))
-                EditorGUILayout.TextField("失败条件", manager.LastFailedCondition);
+            using (new EditorGUI.DisabledScope(true))
+                EditorGUILayout.ObjectField("当前教程", manager.CurrentTutorial, typeof(GuideDefinition), false);
+        }
+        else
+        {
+            EditorGUILayout.LabelField("当前教程", manager.CurrentTutorialAddress ?? "空闲");
         }
 
         EditorGUILayout.Space();
-        _selectedTutorial = (GuideDefinition)EditorGUILayout.ObjectField(
+        var selected = (GuideDefinition)EditorGUILayout.ObjectField(
             "配置教程", _selectedTutorial, typeof(GuideDefinition), false);
-        if (manager.CurrentTutorial && GUILayout.Button("配置当前教程"))
-            _selectedTutorial = manager.CurrentTutorial;
+        if (selected != _selectedTutorial)
+        {
+            _selectedTutorial = selected;
+            SessionState.SetString(SelectedTutorialKey,
+                selected ? AssetDatabase.AssetPathToGUID(AssetDatabase.GetAssetPath(selected)) : string.Empty);
+        }
         if (!_selectedTutorial) return;
 
         using (new EditorGUI.DisabledScope(manager.CurrentTutorial == _selectedTutorial))
@@ -69,8 +78,8 @@ internal sealed class TutorialDefinitionEditor : Editor
             using (new EditorGUILayout.HorizontalScope())
             {
                 var entry = conditions.GetArrayElementAtIndex(i);
-                var condition = entry.objectReferenceValue as TutorialCondition;
-                EditorGUILayout.LabelField(condition ? $"{condition.name} ({condition.Key})" : "条件资源缺失");
+                var condition = entry.objectReferenceValue as ScriptableObject;
+                EditorGUILayout.LabelField(condition ? ConditionLabel(condition) : "条件资源缺失");
                 if (!GUILayout.Button("移除", GUILayout.Width(54))) continue;
                 entry.objectReferenceValue = null;
                 conditions.DeleteArrayElementAtIndex(i);
@@ -91,13 +100,9 @@ internal sealed class TutorialDefinitionEditor : Editor
         var existing = Enumerable.Range(0, conditions.arraySize)
             .Select(i => conditions.GetArrayElementAtIndex(i).objectReferenceValue)
             .ToHashSet();
-        var available = AssetDatabase.FindAssets("t:TutorialCondition")
-            .Select(guid => AssetDatabase.LoadAssetAtPath<TutorialCondition>(AssetDatabase.GUIDToAssetPath(guid)))
-            .Where(condition => condition && !string.IsNullOrWhiteSpace(condition.Key))
-            .OrderBy(condition => condition.name, StringComparer.Ordinal);
-        foreach (var condition in available)
+        foreach (var condition in FindConditionAssets())
         {
-            var label = new GUIContent($"{condition.name} ({condition.Key})");
+            var label = new GUIContent(ConditionLabel(condition));
             if (existing.Contains(condition))
                 menu.AddDisabledItem(label);
             else
@@ -113,7 +118,21 @@ internal sealed class TutorialDefinitionEditor : Editor
                 });
         }
         if (menu.GetItemCount() == 0)
-            menu.AddDisabledItem(new GUIContent("请先创建 Tutorial Condition 资源并填写条件键"));
+            menu.AddDisabledItem(new GUIContent("请先创建实现 ICondition 的条件资源"));
         menu.DropDown(button);
     }
+
+    internal static ScriptableObject[] FindConditionAssets() =>
+        TypeCache.GetTypesDerivedFrom<ICondition>()
+            .Where(type => !type.IsAbstract && typeof(ScriptableObject).IsAssignableFrom(type))
+            .SelectMany(type => AssetDatabase.FindAssets($"t:{type.Name}"))
+            .Distinct()
+            .Select(guid => AssetDatabase.LoadAssetAtPath<ScriptableObject>(AssetDatabase.GUIDToAssetPath(guid)))
+            .Where(asset => asset && asset is ICondition &&
+                            (asset is not TutorialCondition keyed || !string.IsNullOrWhiteSpace(keyed.Key)))
+            .OrderBy(ConditionLabel, StringComparer.Ordinal)
+            .ToArray();
+
+    private static string ConditionLabel(ScriptableObject asset) =>
+        asset is TutorialCondition keyed ? $"{keyed.name} ({keyed.Key})" : asset.name;
 }

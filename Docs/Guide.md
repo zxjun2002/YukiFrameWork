@@ -6,13 +6,15 @@
 2. **Guide Click** 填目标按钮的键和提示文案。强引导等待原按钮的 `onClick`，并随按钮移动更新高亮。弱引导只显示提示，玩家点击目标、点击别处或执行其他输入都会结束这次引导。
 3. 强引导可在点击后加 **Play Guide Dialogue**，指定 Visual Dialogue Editor 的 `DialogueGraph`。多句对话可连续推进，有选项时按玩家选择分支。若需要跨图，`Additional Graphs` 从 `Switch(1)` 开始编号。图中的 Event 和 Check 使用 `GuideContext.DialogueBindings` 绑定场景对象。弱引导里的对话节点显示其 `Weak Hint` 文案。
 4. 用 **Create → Yuki → Guide** 建立 `GuideDefinition`，填写外部树、`Forced` 或 `Weak`，以及无进展多久可跳过。计时使用真实时间，点击目标或推进对话会重新计时。配置为 0 可立即跳过。
-5. 用 **Create → Yuki → Tutorial Condition** 创建条件资源并填写业务条件键。在教程配置 Inspector 的「运行前条件」或「运行时条件」列表中点「＋ 添加条件」，选择相应资源。运行时也能在 `TutorialManager` 的「配置教程」里选一条教程并编辑它的条件。
+5. 让自定义条件继承 `ScriptableObject` 并实现 `ICondition.CanRun(GuideContext context)`。创建条件资源后，在「运行前条件」或「运行时条件」列表点「＋ 添加条件」即可选它。也可用 **Create → Yuki → Tutorial Condition** 创建条件键资源，通过 `GuideContext.BindCondition` 绑定业务逻辑。
 
-运行前列表在打开面板前检查一次。运行时列表在进入行为树前检查一次，随后每帧复查。列表内的条件需要全部通过，空列表直接通过。条件键通过 `GuideContext.BindCondition` 与业务逻辑绑定。
+运行前列表在打开面板前检查一次。运行时列表在进入行为树前检查一次，随后每帧复查。列表内的条件需要全部通过，空列表直接通过。
 
 ## 业务入口
 
-`GameSettingMgr` 初始化 `IUIManager` 后创建常驻的 `TutorialManager`。启动业务场景后，可在 Hierarchy 选中 `TutorialManager` 查看当前教程、当前步骤、跳过状态及上一次退出原因。业务就绪时，用教程地址启动对应流程。
+`SampleScene` 的 Hierarchy 已挂载 `TutorialManager`。在编辑模式选中它，通过「配置教程」查看和编辑两组条件。进入 Play 后，管理器移到 `DontDestroyOnLoad`，Inspector 显示当前执行的教程。查看节点状态时，展开管理器，选中以教程命名的子对象，在 **Behavior Tree** 组件上点「打开」，即可在 BD 画布中调试。
+
+`GameSettingMgr` 初始化 `IUIManager` 后会使用场景里的管理器。其他业务场景可以在独立根对象上添加 **Yuki → Tutorial Manager**。未配置的场景会在初始化时自动创建管理器。业务就绪时，用教程地址启动对应流程。
 
 ```csharp
 var context = new GuideContext()
