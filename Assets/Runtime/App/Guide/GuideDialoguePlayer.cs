@@ -25,7 +25,8 @@ namespace Yuki.Guide
         {
             _draw = null;
             enabled = false;
-            Destroy(this);
+            if (Application.isPlaying) Destroy(gameObject);
+            else DestroyImmediate(gameObject);
         }
     }
 }

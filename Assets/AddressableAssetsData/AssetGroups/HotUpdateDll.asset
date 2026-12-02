@@ -16,7 +16,25 @@ MonoBehaviour:
   m_Data:
     m_SerializedData: []
   m_GUID: 95628c5480133b547933acfaee0eb65e
-  m_SerializeEntries: []
+  m_SerializeEntries:
+  - m_GUID: 22485eaf887d1c748a05be83c4dcf47b
+    m_Address: HotUpdate/Manifest
+    m_ReadOnly: 0
+    m_SerializedLabels:
+    - hotfix
+    FlaggedDuringContentUpdateRestriction: 0
+  - m_GUID: 6b49865cab4d5394280102992a110744
+    m_Address: HotUpdate/Hotfix/Runtime.dll
+    m_ReadOnly: 0
+    m_SerializedLabels:
+    - hotfix
+    FlaggedDuringContentUpdateRestriction: 0
+  - m_GUID: ccd2a00c4f7a8fe4da33db2e1b20c1d3
+    m_Address: HotUpdate/Hotfix/Config.dll
+    m_ReadOnly: 0
+    m_SerializedLabels:
+    - hotfix
+    FlaggedDuringContentUpdateRestriction: 0
   m_ReadOnly: 0
   m_Settings: {fileID: 11400000, guid: 12c2a72747458d04782b77a14012b18f, type: 2}
   m_SchemaSet:

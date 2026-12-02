@@ -968,6 +968,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 3e0e644391210b64cb03491b179732e9, type: 3}
   m_Name:
   m_EditorClassIdentifier:
+  skipAfterSeconds: 15
 --- !u!1660057539 &9223372036854775807
 SceneRoots:
   m_ObjectHideFlags: 0

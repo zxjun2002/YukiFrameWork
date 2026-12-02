@@ -46,6 +46,8 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   font: {fileID: 12800000, guid: c284bd28beb8a2d41b5c5a9836730d2c, type: 3}
+  maskShader: {fileID: 4800000, guid: 4c8d2f1a7b3e49c691a5e2d8f0c37b41, type: 3}
+  shrinkTime: 0.5
 --- !u!1 &100001
 GameObject:
   m_ObjectHideFlags: 0

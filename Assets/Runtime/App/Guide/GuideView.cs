@@ -8,11 +8,19 @@ namespace Yuki.Guide
 {
     internal sealed class GuideView : IDisposable
     {
+        private const string RectMaskShaderName = "UI/BeginnerGuidance/Rect";
+        private static readonly int CenterId = Shader.PropertyToID("_Center");
+        private static readonly int SliderXId = Shader.PropertyToID("_SliderX");
+        private static readonly int SliderYId = Shader.PropertyToID("_SliderY");
+
         private static readonly Color Accent = new(.47f, .9f, 1f);
         private static readonly Color Surface = new(.07f, .12f, .19f, .98f);
         private static readonly Color Shade = new(0f, 0f, 0f, .65f);
+
         private readonly RectTransform _root;
-        private readonly Image[] _shade = new Image[4];
+        private readonly Image _mask;
+        private readonly Material _maskMaterial;
+        private readonly Image[] _shade;
         private readonly Image[] _border = new Image[4];
         private readonly Vector3[] _corners = new Vector3[4];
         private readonly GuideRaycaster _raycaster;
@@ -26,20 +34,48 @@ namespace Yuki.Guide
         private readonly Button _skip;
         private readonly Font _font;
         private readonly bool _forced;
+        private readonly float _shrinkTime;
+
         private object _owner;
         private Button _target;
+        private Button _animatedTarget;
+        private bool _hasAnimatedHole;
+        private float _currentOffsetX;
+        private float _currentOffsetY;
+        private float _shrinkVelocityX;
+        private float _shrinkVelocityY;
 
-        public GuideView(Canvas canvas, GuideMode mode, Font font, Action skip)
+        internal Text SkipLabel => _skip ? _skip.GetComponentInChildren<Text>(true) : null;
+        internal RectTransform ChoicesRoot => _choices;
+
+        public GuideView(Canvas canvas, GuideMode mode, Font font, Shader maskShader, float shrinkTime, Action skip)
         {
             _forced = mode == GuideMode.Forced;
+            _shrinkTime = Mathf.Max(0f, shrinkTime);
             _root = RectUnder(canvas.transform, "Guide Overlay");
             Stretch(_root, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
             _font = font ? font : Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
 
-            for (int i = 0; i < 4; i++) _shade[i] = ImageUnder(_root, "Input Mask", Shade, _forced);
+            var shader = _forced ? (maskShader ? maskShader : Shader.Find(RectMaskShaderName)) : null;
+            if (shader)
+            {
+                _mask = ImageUnder(_root, "Input Mask", Shade, true);
+                Stretch(_mask.rectTransform, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
+                _maskMaterial = new Material(shader);
+                _mask.material = _maskMaterial;
+                _maskMaterial.SetVector(CenterId, Vector4.zero);
+                _maskMaterial.SetFloat(SliderXId, 0f);
+                _maskMaterial.SetFloat(SliderYId, 0f);
+            }
+            else
+            {
+                _shade = new Image[4];
+                for (int i = 0; i < 4; i++) _shade[i] = ImageUnder(_root, "Input Mask", Shade, _forced);
+            }
+
             _holeGuard = ImageUnder(_root, "Target Raycast Guard", Color.clear, _forced);
             _raycaster = canvas.GetComponent<GuideRaycaster>();
-            _raycaster.Hole = _holeGuard.gameObject;
+            if (_raycaster) _raycaster.Hole = _holeGuard.gameObject;
             for (int i = 0; i < 4; i++) _border[i] = ImageUnder(_root, "Focus Border", Accent);
 
             _hint = TextUnder(_root, "Hint", 26, TextAnchor.MiddleCenter);
@@ -96,7 +132,7 @@ namespace Yuki.Guide
             {
                 var obsolete = _choices.GetChild(i).gameObject;
                 obsolete.SetActive(false);
-                UnityEngine.Object.Destroy(obsolete);
+                DestroyObject(obsolete);
             }
             if (choices == null) AddChoice("继续", -1, advance, false);
             else
@@ -116,32 +152,132 @@ namespace Yuki.Guide
         {
             Rect screen = _root.rect;
             bool hasTarget = TryGetTargetBounds(screen, out Rect hole);
-            _raycaster.Target = hasTarget && _forced ? _target.gameObject : null;
-            _holeGuard.enabled = _raycaster.Target != null;
+            if (_raycaster) _raycaster.Target = hasTarget && _forced ? _target.gameObject : null;
+            _holeGuard.enabled = _raycaster && _raycaster.Target != null;
             if (hasTarget) SetBounds(_holeGuard.rectTransform, hole);
             _skip.gameObject.SetActive(_forced && canSkip);
+
+            Rect visualHole = UpdateShrinkBounds(screen, hasTarget, hole);
+            ApplyMask(screen, hasTarget, hole, visualHole);
+            UpdateHintPlacement(screen, hasTarget, hole);
+
+            for (int i = 0; i < 4; i++) _border[i].enabled = hasTarget;
+            if (!hasTarget) return;
+            const float width = 3f;
+            SetBounds(_border[0].rectTransform, Rect.MinMaxRect(visualHole.xMin - width, visualHole.yMin, visualHole.xMin, visualHole.yMax));
+            SetBounds(_border[1].rectTransform, Rect.MinMaxRect(visualHole.xMax, visualHole.yMin, visualHole.xMax + width, visualHole.yMax));
+            SetBounds(_border[2].rectTransform, Rect.MinMaxRect(visualHole.xMin - width, visualHole.yMin - width, visualHole.xMax + width, visualHole.yMin));
+            SetBounds(_border[3].rectTransform, Rect.MinMaxRect(visualHole.xMin - width, visualHole.yMax, visualHole.xMax + width, visualHole.yMax + width));
+        }
+
+        private Rect UpdateShrinkBounds(Rect screen, bool hasTarget, Rect hole)
+        {
+            if (!hasTarget)
+            {
+                _animatedTarget = null;
+                _hasAnimatedHole = false;
+                _currentOffsetX = 0f;
+                _currentOffsetY = 0f;
+                _shrinkVelocityX = 0f;
+                _shrinkVelocityY = 0f;
+                return default;
+            }
+
+            float targetX = hole.width * 0.5f;
+            float targetY = hole.height * 0.5f;
+            if (!_hasAnimatedHole || _animatedTarget != _target)
+            {
+                _animatedTarget = _target;
+                _hasAnimatedHole = true;
+                _shrinkVelocityX = 0f;
+                _shrinkVelocityY = 0f;
+                if (_forced && _shrinkTime > 0f && screen.width > 0f && screen.height > 0f)
+                {
+                    _currentOffsetX = Mathf.Max(
+                        Mathf.Abs(screen.xMin - hole.center.x),
+                        Mathf.Abs(screen.xMax - hole.center.x));
+                    _currentOffsetY = Mathf.Max(
+                        Mathf.Abs(screen.yMin - hole.center.y),
+                        Mathf.Abs(screen.yMax - hole.center.y));
+                }
+                else
+                {
+                    _currentOffsetX = targetX;
+                    _currentOffsetY = targetY;
+                }
+            }
+            else if (_forced && _shrinkTime > 0f)
+            {
+                float dt = Time.unscaledDeltaTime;
+                if (dt > 0f)
+                {
+                    _currentOffsetX = Mathf.SmoothDamp(_currentOffsetX, targetX, ref _shrinkVelocityX, _shrinkTime, Mathf.Infinity, dt);
+                    _currentOffsetY = Mathf.SmoothDamp(_currentOffsetY, targetY, ref _shrinkVelocityY, _shrinkTime, Mathf.Infinity, dt);
+                    if (Mathf.Abs(_currentOffsetX - targetX) < 0.5f) _currentOffsetX = targetX;
+                    if (Mathf.Abs(_currentOffsetY - targetY) < 0.5f) _currentOffsetY = targetY;
+                }
+            }
+            else
+            {
+                _currentOffsetX = targetX;
+                _currentOffsetY = targetY;
+            }
+
+            return Rect.MinMaxRect(
+                Mathf.Max(screen.xMin, hole.center.x - _currentOffsetX),
+                Mathf.Max(screen.yMin, hole.center.y - _currentOffsetY),
+                Mathf.Min(screen.xMax, hole.center.x + _currentOffsetX),
+                Mathf.Min(screen.yMax, hole.center.y + _currentOffsetY));
+        }
+
+        private void ApplyMask(Rect screen, bool hasTarget, Rect hole, Rect visualHole)
+        {
+            if (_mask)
+            {
+                _mask.enabled = _forced;
+                if (_forced && _maskMaterial)
+                {
+                    if (hasTarget)
+                    {
+                        _maskMaterial.SetVector(CenterId, new Vector4(hole.center.x, hole.center.y, 0f, 0f));
+                        _maskMaterial.SetFloat(SliderXId, _currentOffsetX);
+                        _maskMaterial.SetFloat(SliderYId, _currentOffsetY);
+                    }
+                    else
+                    {
+                        _maskMaterial.SetVector(CenterId, Vector4.zero);
+                        _maskMaterial.SetFloat(SliderXId, 0f);
+                        _maskMaterial.SetFloat(SliderYId, 0f);
+                    }
+                }
+                return;
+            }
+
+            if (_shade == null) return;
             if (_forced)
             {
                 if (hasTarget)
                 {
-                    SetBounds(_shade[0].rectTransform, Rect.MinMaxRect(screen.xMin, screen.yMin, hole.xMin, screen.yMax));
-                    SetBounds(_shade[1].rectTransform, Rect.MinMaxRect(hole.xMax, screen.yMin, screen.xMax, screen.yMax));
-                    SetBounds(_shade[2].rectTransform, Rect.MinMaxRect(hole.xMin, screen.yMin, hole.xMax, hole.yMin));
-                    SetBounds(_shade[3].rectTransform, Rect.MinMaxRect(hole.xMin, hole.yMax, hole.xMax, screen.yMax));
+                    SetBounds(_shade[0].rectTransform, Rect.MinMaxRect(screen.xMin, screen.yMin, visualHole.xMin, screen.yMax));
+                    SetBounds(_shade[1].rectTransform, Rect.MinMaxRect(visualHole.xMax, screen.yMin, screen.xMax, screen.yMax));
+                    SetBounds(_shade[2].rectTransform, Rect.MinMaxRect(visualHole.xMin, screen.yMin, visualHole.xMax, visualHole.yMin));
+                    SetBounds(_shade[3].rectTransform, Rect.MinMaxRect(visualHole.xMin, visualHole.yMax, visualHole.xMax, screen.yMax));
                 }
                 else SetBounds(_shade[0].rectTransform, screen);
             }
-            for (int i = 0; i < 4; i++)
-            {
-                _shade[i].enabled = _forced && (hasTarget || i == 0);
-                _border[i].enabled = hasTarget;
-            }
-            if (!hasTarget) return;
-            const float width = 3f;
-            SetBounds(_border[0].rectTransform, Rect.MinMaxRect(hole.xMin - width, hole.yMin, hole.xMin, hole.yMax));
-            SetBounds(_border[1].rectTransform, Rect.MinMaxRect(hole.xMax, hole.yMin, hole.xMax + width, hole.yMax));
-            SetBounds(_border[2].rectTransform, Rect.MinMaxRect(hole.xMin - width, hole.yMin - width, hole.xMax + width, hole.yMin));
-            SetBounds(_border[3].rectTransform, Rect.MinMaxRect(hole.xMin - width, hole.yMax, hole.xMax + width, hole.yMax + width));
+            for (int i = 0; i < 4; i++) _shade[i].enabled = _forced && (hasTarget || i == 0);
+        }
+
+        private void UpdateHintPlacement(Rect screen, bool hasTarget, Rect hole)
+        {
+            if (!_hint) return;
+            bool placeAtBottom = hasTarget && hole.yMax > screen.yMax - 120f;
+            if (placeAtBottom)
+                Stretch(_hint.rectTransform, new Vector2(.08f, 0f), new Vector2(.92f, 0f),
+                    new Vector2(0, 54), new Vector2(0, 100));
+            else
+                Stretch(_hint.rectTransform, new Vector2(.08f, 1f), new Vector2(.92f, 1f),
+                    new Vector2(0, -100), new Vector2(0, -54));
         }
 
         private bool TryGetTargetBounds(Rect screen, out Rect bounds)
@@ -175,9 +311,10 @@ namespace Yuki.Guide
                 _raycaster.Hole = null;
                 _raycaster.Target = null;
             }
+            if (_maskMaterial) DestroyObject(_maskMaterial);
             if (!_root) return;
             _root.gameObject.SetActive(false);
-            UnityEngine.Object.Destroy(_root.gameObject);
+            DestroyObject(_root.gameObject);
         }
 
         private void AddChoice(string label, int index, Action<int> advance, bool fullWidth)
@@ -196,6 +333,7 @@ namespace Yuki.Guide
             button.navigation = new Navigation { mode = Navigation.Mode.None };
             button.onClick.AddListener(() => onClick());
             var text = TextUnder(image.transform, "Label", 20, TextAnchor.MiddleCenter);
+            text.text = label;
             text.color = Surface;
             Stretch(text.rectTransform, Vector2.zero, Vector2.one, new Vector2(8, 0), new Vector2(-8, 0));
             return button;
@@ -246,6 +384,13 @@ namespace Yuki.Guide
             rect.anchorMax = max;
             rect.offsetMin = offsetMin;
             rect.offsetMax = offsetMax;
+        }
+
+        private static void DestroyObject(UnityEngine.Object obj)
+        {
+            if (!obj) return;
+            if (Application.isPlaying) UnityEngine.Object.Destroy(obj);
+            else UnityEngine.Object.DestroyImmediate(obj);
         }
     }
 

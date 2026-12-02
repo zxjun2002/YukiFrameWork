@@ -3,6 +3,7 @@ using BehaviorDesigner.Runtime;
 using BehaviorDesigner.Runtime.Tasks;
 using UnityEngine.Scripting;
 using DialogueEditor;
+using UnityEngine;
 using BDAction = BehaviorDesigner.Runtime.Tasks.Action;
 using GuideTaskStatus = BehaviorDesigner.Runtime.Tasks.TaskStatus;
 
@@ -34,7 +35,9 @@ namespace Yuki.Guide
                     return;
                 }
                 if (!graph || !graph.entryNode) throw new InvalidOperationException("引导对话缺少有效入口。");
-                _player = Owner.gameObject.AddComponent<GuideDialoguePlayer>();
+                var host = new GameObject(nameof(GuideDialoguePlayer));
+                host.transform.SetParent(Owner.transform, false);
+                _player = host.AddComponent<GuideDialoguePlayer>();
                 var graphs = new DialogueGraph[1 + (additionalGraphs?.Length ?? 0)];
                 graphs[0] = graph;
                 additionalGraphs?.CopyTo(graphs, 1);

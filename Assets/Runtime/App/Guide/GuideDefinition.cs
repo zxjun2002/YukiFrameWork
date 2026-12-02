@@ -16,14 +16,30 @@ namespace Yuki.Guide
     {
         [SerializeField] private ExternalBehaviorTree tree;
         [SerializeField] private GuideMode mode;
-        [SerializeField, Min(0f)] private float skipAfterSeconds = 15f;
-        [SerializeField] private List<ScriptableObject> beforeConditions = new();
-        [SerializeField] private List<ScriptableObject> runtimeConditions = new();
+        [SerializeReference] private List<ICondition> beforeConditions = new();
+        [SerializeReference] private List<ICondition> runtimeConditions = new();
 
+        public string TutorialKey => name;
         public ExternalBehaviorTree Tree => tree;
         public GuideMode Mode => mode;
-        public float SkipAfterSeconds => skipAfterSeconds;
-        public IReadOnlyList<ScriptableObject> BeforeConditions => beforeConditions;
-        public IReadOnlyList<ScriptableObject> RuntimeConditions => runtimeConditions;
+        public IReadOnlyList<ICondition> BeforeConditions => beforeConditions;
+        public IReadOnlyList<ICondition> RuntimeConditions => runtimeConditions;
+
+        public bool CanExecute(GuideContext context) =>
+            Evaluate(beforeConditions, context) && Evaluate(runtimeConditions, context);
+
+        public bool IsRuntimeValid(GuideContext context) =>
+            Evaluate(runtimeConditions, context);
+
+        private static bool Evaluate(IReadOnlyList<ICondition> conditions, GuideContext context)
+        {
+            if (conditions == null) return true;
+            for (int i = 0; i < conditions.Count; i++)
+            {
+                var condition = conditions[i];
+                if (condition == null || !condition.CanRun(context)) return false;
+            }
+            return true;
+        }
     }
 }

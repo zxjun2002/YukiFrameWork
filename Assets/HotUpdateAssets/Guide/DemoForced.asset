@@ -14,8 +14,18 @@ MonoBehaviour:
   m_EditorClassIdentifier: 
   tree: {fileID: 11400000, guid: 533fb9672dd0f224bb743e84a91fd791, type: 2}
   mode: 0
-  skipAfterSeconds: 6
   beforeConditions:
-  - {fileID: 11400000, guid: d9297be46f8543a5a70a945e588f0333, type: 2}
+  - rid: 100001
   runtimeConditions:
-  - {fileID: 11400000, guid: a309b4efb5ca4837928f8e15312354d6, type: 2}
+  - rid: 100002
+  references:
+    version: 2
+    RefIds:
+    - rid: 100001
+      type: {class: CheckKeyCondition, ns: Yuki.Guide, asm: Runtime}
+      data:
+        key: demo.canStart
+    - rid: 100002
+      type: {class: CheckKeyCondition, ns: Yuki.Guide, asm: Runtime}
+      data:
+        key: demo.canContinue

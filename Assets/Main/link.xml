@@ -1,4 +1,9 @@
 <linker>
   <!-- IoC 使用反射创建服务、注入字段，热更业务还会调用主程序集的通用 API。 -->
   <assembly fullname="Main" preserve="all" />
+  <!-- 引导行为树与对话图通过反射反序列化节点和字段，防止 IL2CPP 裁剪。 -->
+  <assembly fullname="BehaviorDesigner.Runtime" preserve="all" />
+  <assembly fullname="BehaviorDesigner.Tasks" preserve="all" />
+  <assembly fullname="VisualDialogueEditor.Runtime" preserve="all" />
+  <assembly fullname="XNode" preserve="all" />
 </linker>

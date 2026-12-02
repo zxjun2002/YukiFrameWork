@@ -14,23 +14,27 @@ namespace Yuki.Guide
 
         public GuideContext BindTarget(string key, Func<Button> resolve)
         {
-            _targets.Add(key, resolve ?? throw new ArgumentNullException(nameof(resolve)));
+            if (string.IsNullOrWhiteSpace(key))
+                throw new ArgumentException("目标键不能为空。", nameof(key));
+            _targets[key] = resolve ?? throw new ArgumentNullException(nameof(resolve));
             return this;
         }
 
         public GuideContext BindCondition(string key, Func<bool> evaluate)
         {
-            _conditions.Add(key, evaluate ?? throw new ArgumentNullException(nameof(evaluate)));
+            if (string.IsNullOrWhiteSpace(key))
+                throw new ArgumentException("条件键不能为空。", nameof(key));
+            _conditions[key] = evaluate ?? throw new ArgumentNullException(nameof(evaluate));
             return this;
         }
 
-        internal Button ResolveTarget(string key)
+        public Button ResolveTarget(string key)
         {
             if (!string.IsNullOrEmpty(key) && _targets.TryGetValue(key, out var resolve)) return resolve();
             return null;
         }
 
-        internal bool Check(string key)
+        public bool Check(string key)
         {
             return !string.IsNullOrEmpty(key) && _conditions.TryGetValue(key, out var evaluate) && evaluate();
         }
