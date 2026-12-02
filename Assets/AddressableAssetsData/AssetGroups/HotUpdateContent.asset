@@ -65,6 +65,18 @@ MonoBehaviour:
     m_SerializedLabels:
     - content
     FlaggedDuringContentUpdateRestriction: 0
+  - m_GUID: 3c9f7e1b5a2d48c6b0e4f1a9d7c28e53
+    m_Address: Panel/PnlDialogue
+    m_ReadOnly: 0
+    m_SerializedLabels:
+    - content
+    FlaggedDuringContentUpdateRestriction: 0
+  - m_GUID: 6e2b9a4d8c1f43e7a5b3d9f0c2e61a84
+    m_Address: Dialogue/DemoDialogue
+    m_ReadOnly: 0
+    m_SerializedLabels:
+    - content
+    FlaggedDuringContentUpdateRestriction: 0
   - m_GUID: 99c9720ab356a0642a771bea13969a05
     m_Address: Scenes/Main
     m_ReadOnly: 0

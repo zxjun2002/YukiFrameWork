@@ -24,6 +24,7 @@ namespace Yuki.Editor.HotUpdate
         public const string MainScenePath = "Assets/Scenes/SampleScene.unity";
         public const string PrefabRoot = "Assets/HotUpdateAssets/Prefabs";
         private const string GuideRoot = "Assets/HotUpdateAssets/Guide";
+        private const string DialogueRoot = "Assets/HotUpdateAssets/Dialogue";
         public const string HotGroup = "HotUpdateDll";
         public const string AotGroup = "AOTDll";
         public const string ContentGroup = "HotUpdateContent";
@@ -106,12 +107,25 @@ namespace Yuki.Editor.HotUpdate
                 Register(settings, path, ContentGroup, address.Substring(0, address.Length - ".asset".Length),
                     HotUpdateSettings.ContentLabel);
             }
+            foreach (string path in FindDialogueContainers())
+            {
+                string address = "Dialogue/" + path.Substring(DialogueRoot.Length + 1);
+                Register(settings, path, ContentGroup, address.Substring(0, address.Length - ".asset".Length),
+                    HotUpdateSettings.ContentLabel);
+            }
         }
 
         internal static IEnumerable<string> FindGuideDefinitions()
         {
             if (!AssetDatabase.IsValidFolder(GuideRoot)) yield break;
             foreach (string guid in AssetDatabase.FindAssets("t:GuideDefinition", new[] { GuideRoot }))
+                yield return AssetDatabase.GUIDToAssetPath(guid);
+        }
+
+        internal static IEnumerable<string> FindDialogueContainers()
+        {
+            if (!AssetDatabase.IsValidFolder(DialogueRoot)) yield break;
+            foreach (string guid in AssetDatabase.FindAssets("t:DialogueContainer", new[] { DialogueRoot }))
                 yield return AssetDatabase.GUIDToAssetPath(guid);
         }
 

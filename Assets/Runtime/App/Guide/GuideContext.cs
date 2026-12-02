@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using DialogueEditor;
 using UnityEngine.UI;
 
 namespace Yuki.Guide
@@ -9,8 +8,10 @@ namespace Yuki.Guide
     {
         private readonly Dictionary<string, Func<Button>> _targets = new(StringComparer.Ordinal);
         private readonly Dictionary<string, Func<bool>> _conditions = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, string> _variables = new(StringComparer.Ordinal);
 
-        public DialogueBinding DialogueBindings { get; } = new();
+        public IReadOnlyDictionary<string, string> Variables => _variables;
+        public Action<string> OnDialogueEvent { get; set; }
 
         public GuideContext BindTarget(string key, Func<Button> resolve)
         {
@@ -25,6 +26,20 @@ namespace Yuki.Guide
             if (string.IsNullOrWhiteSpace(key))
                 throw new ArgumentException("条件键不能为空。", nameof(key));
             _conditions[key] = evaluate ?? throw new ArgumentNullException(nameof(evaluate));
+            return this;
+        }
+
+        public GuideContext BindVariable(string key, string value)
+        {
+            if (string.IsNullOrWhiteSpace(key))
+                throw new ArgumentException("变量键不能为空。", nameof(key));
+            _variables[key] = value ?? string.Empty;
+            return this;
+        }
+
+        public GuideContext BindDialogueEvent(Action<string> handler)
+        {
+            OnDialogueEvent = handler;
             return this;
         }
 

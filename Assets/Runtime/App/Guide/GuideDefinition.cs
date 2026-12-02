@@ -1,6 +1,10 @@
 using System.Collections.Generic;
 using BehaviorDesigner.Runtime;
+using Sirenix.OdinInspector;
 using UnityEngine;
+#if UNITY_EDITOR
+using UnityEditor;
+#endif
 
 namespace Yuki.Guide
 {
@@ -14,10 +18,19 @@ namespace Yuki.Guide
     [CreateAssetMenu(menuName = "Yuki/Guide", fileName = "Guide")]
     public sealed class GuideDefinition : ScriptableObject
     {
-        [SerializeField] private ExternalBehaviorTree tree;
-        [SerializeField] private GuideMode mode;
-        [SerializeReference] private List<ICondition> beforeConditions = new();
-        [SerializeReference] private List<ICondition> runtimeConditions = new();
+        [SerializeField, LabelText("外部行为树")]
+        private ExternalBehaviorTree tree;
+
+        [SerializeField, LabelText("引导模式")]
+        private GuideMode mode;
+
+        [SerializeReference]
+        [LabelText("执行条件"), ListDrawerSettings(OnBeginListElementGUI = nameof(DrawBeforeConditionDesc))]
+        private List<ICondition> beforeConditions = new();
+
+        [SerializeReference]
+        [LabelText("运行时条件"), ListDrawerSettings(OnBeginListElementGUI = nameof(DrawRuntimeConditionDesc))]
+        private List<ICondition> runtimeConditions = new();
 
         public string TutorialKey => name;
         public ExternalBehaviorTree Tree => tree;
@@ -41,5 +54,28 @@ namespace Yuki.Guide
             }
             return true;
         }
+
+#if UNITY_EDITOR
+        private void DrawBeforeConditionDesc(int index)
+        {
+            if (beforeConditions == null || index < 0 || index >= beforeConditions.Count) return;
+            var condition = beforeConditions[index];
+            if (condition != null) GUILayout.Label(condition.Desc);
+        }
+
+        private void DrawRuntimeConditionDesc(int index)
+        {
+            if (runtimeConditions == null || index < 0 || index >= runtimeConditions.Count) return;
+            var condition = runtimeConditions[index];
+            if (condition != null) GUILayout.Label(condition.Desc);
+        }
+
+        [Button("Save Config")]
+        private void SaveConfig()
+        {
+            EditorUtility.SetDirty(this);
+            AssetDatabase.SaveAssets();
+        }
+#endif
     }
 }

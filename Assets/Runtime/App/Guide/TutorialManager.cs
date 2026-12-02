@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Threading;
 using BehaviorDesigner.Runtime.Tasks;
 using Cysharp.Threading.Tasks;
+using Sirenix.OdinInspector;
 using UnityEngine;
 using UnityEngine.AddressableAssets;
 using UnityEngine.EventSystems;
@@ -52,7 +53,13 @@ namespace Yuki.Guide
             public bool RequeueOnConditionLost;
         }
 
-        [SerializeField, Min(0f)] private float skipAfterSeconds = 15f;
+        [SerializeField, Min(0f), LabelText("卡住可跳过时长 (秒)")]
+        private float skipAfterSeconds = 15f;
+
+#if UNITY_EDITOR
+        [ShowInInspector, LabelText("配置教程"), InlineEditor(InlineEditorObjectFieldModes.Boxed)]
+        private GuideDefinition _editingTutorial;
+#endif
 
         private readonly List<QueuedItem> _queue = new();
         private readonly HashSet<string> _completed = new(StringComparer.Ordinal);
@@ -66,11 +73,21 @@ namespace Yuki.Guide
 
         public float SkipAfterSeconds => skipAfterSeconds;
         public bool IsRunning => _run != null;
+
+        [ShowInInspector, ReadOnly, LabelText("引导面板就绪")]
         public bool IsReady => _panel && _panel.isActiveAndEnabled;
+
+        [ShowInInspector, ReadOnly, LabelText("当前教程")]
         public GuideDefinition CurrentTutorial => _run?.Definition;
+
         public string CurrentTutorialAddress => _run?.Address;
         public string CurrentTutorialKey => _run?.Definition ? _run.Definition.TutorialKey : _run?.Address;
         public int QueuedCount => _queue.Count;
+
+        [ShowInInspector, ReadOnly, LabelText("等待队列")]
+        public IReadOnlyList<string> QueuedLabels => GetQueuedLabels();
+
+        [ShowInInspector, ReadOnly, LabelText("已完成数")]
         public int CompletedCount => _completed.Count;
         public bool BlocksGameplayInput => _run?.Tree && _run.Definition.Mode == GuideMode.Forced && _run.Result == null;
         public bool CanSkip => _run?.Tree && _run.Definition.Mode == GuideMode.Forced && _run.Result == null &&
@@ -514,6 +531,11 @@ namespace Yuki.Guide
         }
 
         internal GuideView GetView() => _run.Panel.View;
+
+        internal void SetOverlayVisible(bool visible)
+        {
+            if (_run?.Panel) _run.Panel.SetOverlayVisible(visible);
+        }
 
         internal void Fail(Exception error)
         {

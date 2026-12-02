@@ -48,6 +48,11 @@ namespace Yuki.Guide
             View.Refresh(false);
         }
 
+        internal void SetOverlayVisible(bool visible)
+        {
+            if (_canvas) _canvas.enabled = visible && View != null;
+        }
+
         internal void End()
         {
             View?.Dispose();

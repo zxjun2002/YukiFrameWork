@@ -261,6 +261,8 @@ namespace Yuki.Editor.HotUpdate
             CheckRequiredContentAsset(report, settings, "Assets/ConfigData/Configs/ConfData.bytes", "配置表 ConfData.bytes");
             foreach (string path in HotUpdateSetup.FindGuideDefinitions())
                 CheckRequiredContentAsset(report, settings, path, $"引导 {Path.GetFileNameWithoutExtension(path)}");
+            foreach (string path in HotUpdateSetup.FindDialogueContainers())
+                CheckRequiredContentAsset(report, settings, path, $"对话 {Path.GetFileNameWithoutExtension(path)}");
 
             return report;
         }

@@ -26,11 +26,11 @@ namespace Yuki.Guide
         private readonly GuideRaycaster _raycaster;
         private readonly Image _holeGuard;
         private readonly Text _hint;
-        private readonly RectTransform _dialogue;
-        private readonly Image _portrait;
-        private readonly Text _speaker;
-        private readonly Text _line;
-        private readonly RectTransform _choices;
+        private readonly RectTransform _tipBox;
+        private readonly Image _tipPortrait;
+        private readonly Text _tipSpeaker;
+        private readonly Text _tipBody;
+        private readonly Button _tipContinue;
         private readonly Button _skip;
         private readonly Font _font;
         private readonly bool _forced;
@@ -38,15 +38,13 @@ namespace Yuki.Guide
 
         private object _owner;
         private Button _target;
+        private Action _onTipContinue;
         private Button _animatedTarget;
         private bool _hasAnimatedHole;
         private float _currentOffsetX;
         private float _currentOffsetY;
         private float _shrinkVelocityX;
         private float _shrinkVelocityY;
-
-        internal Text SkipLabel => _skip ? _skip.GetComponentInChildren<Text>(true) : null;
-        internal RectTransform ChoicesRoot => _choices;
 
         public GuideView(Canvas canvas, GuideMode mode, Font font, Shader maskShader, float shrinkTime, Action skip)
         {
@@ -85,25 +83,20 @@ namespace Yuki.Guide
             Stretch(_hint.rectTransform, new Vector2(.08f, 1f), new Vector2(.92f, 1f),
                 new Vector2(0, -100), new Vector2(0, -54));
 
-            _dialogue = ImageUnder(_root, "Dialogue", Surface, _forced).rectTransform;
-            Stretch(_dialogue, new Vector2(.08f, .06f), new Vector2(.92f, .43f), Vector2.zero, Vector2.zero);
-            _portrait = ImageUnder(_dialogue, "Portrait", Color.white);
-            Place(_portrait.rectTransform, new Vector2(0, .5f), new Vector2(72, 0), new Vector2(100, 120));
-            _portrait.preserveAspect = true;
-            _speaker = TextUnder(_dialogue, "Speaker", 24, TextAnchor.UpperLeft);
-            _speaker.color = Accent;
-            _line = TextUnder(_dialogue, "Line", 24, TextAnchor.UpperLeft);
-            _choices = RectUnder(_dialogue, "Choices");
-            Stretch(_choices, Vector2.zero, Vector2.one, new Vector2(24, 16), new Vector2(-24, -16));
-            var layout = _choices.gameObject.AddComponent<VerticalLayoutGroup>();
-            layout.spacing = 8;
-            layout.childAlignment = TextAnchor.LowerRight;
-            layout.childForceExpandHeight = false;
-            layout.childForceExpandWidth = false;
+            _tipBox = ImageUnder(_root, "Guide Tip", Surface, _forced).rectTransform;
+            Stretch(_tipBox, new Vector2(.08f, .06f), new Vector2(.92f, .36f), Vector2.zero, Vector2.zero);
+            _tipPortrait = ImageUnder(_tipBox, "Portrait", Color.white);
+            Place(_tipPortrait.rectTransform, new Vector2(0, .5f), new Vector2(72, 0), new Vector2(100, 120));
+            _tipPortrait.preserveAspect = true;
+            _tipSpeaker = TextUnder(_tipBox, "Speaker", 24, TextAnchor.UpperLeft);
+            _tipSpeaker.color = Accent;
+            _tipBody = TextUnder(_tipBox, "Body", 24, TextAnchor.UpperLeft);
+            _tipContinue = ButtonUnder(_tipBox, "Continue", "继续", () => _onTipContinue?.Invoke());
+            Place((RectTransform)_tipContinue.transform, new Vector2(1f, 0f), new Vector2(-84, 36), new Vector2(128, 42));
+            _tipBox.gameObject.SetActive(false);
 
             _skip = ButtonUnder(_root, "Skip Guide", "跳过引导", skip);
             Place((RectTransform)_skip.transform, Vector2.one, new Vector2(-78, -37), new Vector2(132, 46));
-            _dialogue.gameObject.SetActive(false);
             _skip.gameObject.SetActive(false);
         }
 
@@ -111,32 +104,26 @@ namespace Yuki.Guide
         {
             _owner = owner;
             _target = target;
+            _onTipContinue = null;
+            _tipBox.gameObject.SetActive(false);
             _hint.text = hint;
         }
 
-        public void ShowDialogue(object owner, string speaker, string line, Sprite portrait,
-            IReadOnlyList<string> choices, Action<int> advance)
+        public void ShowTip(object owner, string speaker, Sprite portrait, string body, Action onContinue)
         {
             _owner = owner;
             _target = null;
             _hint.text = string.Empty;
-            _dialogue.gameObject.SetActive(true);
-            _portrait.sprite = portrait;
-            _portrait.gameObject.SetActive(portrait != null);
-            _speaker.text = speaker;
-            _line.text = line;
-            float left = portrait ? 140 : 24;
-            Stretch(_speaker.rectTransform, new Vector2(0, .79f), Vector2.one, new Vector2(left, 0), new Vector2(-24, -12));
-            Stretch(_line.rectTransform, new Vector2(0, .24f), new Vector2(1, .79f), new Vector2(left, 0), new Vector2(-24, 0));
-            for (int i = _choices.childCount - 1; i >= 0; i--)
-            {
-                var obsolete = _choices.GetChild(i).gameObject;
-                obsolete.SetActive(false);
-                DestroyObject(obsolete);
-            }
-            if (choices == null) AddChoice("继续", -1, advance, false);
-            else
-                for (int i = 0; i < choices.Count; i++) AddChoice(choices[i], i, advance, true);
+            _onTipContinue = onContinue;
+            _tipBox.gameObject.SetActive(true);
+            _tipPortrait.sprite = portrait;
+            _tipPortrait.gameObject.SetActive(portrait != null);
+            _tipSpeaker.text = speaker ?? string.Empty;
+            _tipBody.text = body ?? string.Empty;
+            float left = portrait ? 140f : 24f;
+            Stretch(_tipSpeaker.rectTransform, new Vector2(0, .74f), Vector2.one, new Vector2(left, 0), new Vector2(-24, -12));
+            Stretch(_tipBody.rectTransform, new Vector2(0, .28f), new Vector2(1, .74f), new Vector2(left, 0), new Vector2(-24, 0));
+            _tipContinue.gameObject.SetActive(onContinue != null);
         }
 
         public void Clear(object owner)
@@ -144,8 +131,9 @@ namespace Yuki.Guide
             if (_owner != owner) return;
             _owner = null;
             _target = null;
+            _onTipContinue = null;
             _hint.text = string.Empty;
-            _dialogue.gameObject.SetActive(false);
+            _tipBox.gameObject.SetActive(false);
         }
 
         public void Refresh(bool canSkip)
@@ -315,14 +303,6 @@ namespace Yuki.Guide
             if (!_root) return;
             _root.gameObject.SetActive(false);
             DestroyObject(_root.gameObject);
-        }
-
-        private void AddChoice(string label, int index, Action<int> advance, bool fullWidth)
-        {
-            var button = ButtonUnder(_choices, index < 0 ? "Continue" : $"Choice {index}", label, () => advance(index));
-            var item = button.gameObject.AddComponent<LayoutElement>();
-            item.preferredWidth = fullWidth ? Mathf.Max(180, _root.rect.width * .78f) : 132;
-            item.preferredHeight = 40;
         }
 
         private Button ButtonUnder(Transform parent, string name, string label, Action onClick)

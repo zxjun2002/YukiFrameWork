@@ -4,6 +4,7 @@ using Domain;
 using MIKUFramework.IOC;
 using UnityEngine;
 using Yuki;
+using Yuki.Dialogue;
 using Yuki.Guide;
 using Yuki.SaveSystem;
 
@@ -52,6 +53,7 @@ public class GameSettingMgr : InjectableMonoBehaviour
         eventCenter.EventTrigger(CustomEventType.TestEventWithoutParam);
         uiManager.Init(uiCamera);
         await uiManager.OpenPanelAsync<PnlTutorial>();
+        await uiManager.OpenPanelAsync<PnlDialogue>();
         await uiManager.OpenPanelAsync<AUIPanel>();
         builder.Repeat(3)
             .Sequence()

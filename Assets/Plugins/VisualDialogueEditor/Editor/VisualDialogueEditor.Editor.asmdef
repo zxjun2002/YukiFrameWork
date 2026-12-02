@@ -1,5 +1,0 @@
-{
-    "name": "VisualDialogueEditor.Editor",
-    "references": ["VisualDialogueEditor.Runtime", "XNode", "XNodeEditor"],
-    "includePlatforms": ["Editor"]
-}

@@ -1,4 +1,0 @@
-{
-    "name": "VisualDialogueEditor.Runtime",
-    "references": ["XNode", "Unity.ugui"]
-}
