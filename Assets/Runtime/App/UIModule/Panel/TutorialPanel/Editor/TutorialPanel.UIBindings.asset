@@ -1,0 +1,145 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 4704570cbacf2f041bf848b455c1bbee, type: 3}
+  m_Name: TutorialPanel.UIBindings
+  m_EditorClassIdentifier: 
+  panelTypeName: Yuki.Guide.TutorialPanel
+  binderTypeName: Yuki.Guide.TutorialPanelBinder
+  version: 2
+  needsGeneration: 0
+  entries:
+  - key: 1a2b3c4d5e6f4a7b8c9d0e1f2a3b4c01
+    fieldName: GuideOverlay_RectTransform
+    componentType: RectTransform
+    lastHierarchyPath: Canvas/GuideOverlay
+    lastObjectName: GuideOverlay
+    active: 1
+    pendingReference: 0
+    events: []
+  - key: 1a2b3c4d5e6f4a7b8c9d0e1f2a3b4c02
+    fieldName: InputMask_Image
+    componentType: Image
+    lastHierarchyPath: Canvas/GuideOverlay/InputMask
+    lastObjectName: InputMask
+    active: 1
+    pendingReference: 0
+    events: []
+  - key: 1a2b3c4d5e6f4a7b8c9d0e1f2a3b4c03
+    fieldName: HoleGuard_Image
+    componentType: Image
+    lastHierarchyPath: Canvas/GuideOverlay/HoleGuard
+    lastObjectName: HoleGuard
+    active: 1
+    pendingReference: 0
+    events: []
+  - key: 1a2b3c4d5e6f4a7b8c9d0e1f2a3b4c04
+    fieldName: FocusBorderLeft_Image
+    componentType: Image
+    lastHierarchyPath: Canvas/GuideOverlay/FocusBorderLeft
+    lastObjectName: FocusBorderLeft
+    active: 1
+    pendingReference: 0
+    events: []
+  - key: 1a2b3c4d5e6f4a7b8c9d0e1f2a3b4c05
+    fieldName: FocusBorderRight_Image
+    componentType: Image
+    lastHierarchyPath: Canvas/GuideOverlay/FocusBorderRight
+    lastObjectName: FocusBorderRight
+    active: 1
+    pendingReference: 0
+    events: []
+  - key: 1a2b3c4d5e6f4a7b8c9d0e1f2a3b4c06
+    fieldName: FocusBorderBottom_Image
+    componentType: Image
+    lastHierarchyPath: Canvas/GuideOverlay/FocusBorderBottom
+    lastObjectName: FocusBorderBottom
+    active: 1
+    pendingReference: 0
+    events: []
+  - key: 1a2b3c4d5e6f4a7b8c9d0e1f2a3b4c07
+    fieldName: FocusBorderTop_Image
+    componentType: Image
+    lastHierarchyPath: Canvas/GuideOverlay/FocusBorderTop
+    lastObjectName: FocusBorderTop
+    active: 1
+    pendingReference: 0
+    events: []
+  - key: 1a2b3c4d5e6f4a7b8c9d0e1f2a3b4c08
+    fieldName: Hint_Text
+    componentType: Text
+    lastHierarchyPath: Canvas/GuideOverlay/Hint
+    lastObjectName: Hint
+    active: 1
+    pendingReference: 0
+    events: []
+  - key: 1a2b3c4d5e6f4a7b8c9d0e1f2a3b4c09
+    fieldName: TipBox_Image
+    componentType: Image
+    lastHierarchyPath: Canvas/GuideOverlay/TipBox
+    lastObjectName: TipBox
+    active: 1
+    pendingReference: 0
+    events: []
+  - key: 1a2b3c4d5e6f4a7b8c9d0e1f2a3b4c10
+    fieldName: TipPortrait_Image
+    componentType: Image
+    lastHierarchyPath: Canvas/GuideOverlay/TipBox/TipPortrait
+    lastObjectName: TipPortrait
+    active: 1
+    pendingReference: 0
+    events: []
+  - key: 1a2b3c4d5e6f4a7b8c9d0e1f2a3b4c11
+    fieldName: TipSpeaker_Text
+    componentType: Text
+    lastHierarchyPath: Canvas/GuideOverlay/TipBox/TipSpeaker
+    lastObjectName: TipSpeaker
+    active: 1
+    pendingReference: 0
+    events: []
+  - key: 1a2b3c4d5e6f4a7b8c9d0e1f2a3b4c12
+    fieldName: TipBody_Text
+    componentType: Text
+    lastHierarchyPath: Canvas/GuideOverlay/TipBox/TipBody
+    lastObjectName: TipBody
+    active: 1
+    pendingReference: 0
+    events: []
+  - key: 1a2b3c4d5e6f4a7b8c9d0e1f2a3b4c13
+    fieldName: ContinueBtn_Button
+    componentType: Button
+    lastHierarchyPath: Canvas/GuideOverlay/TipBox/ContinueBtn
+    lastObjectName: ContinueBtn
+    active: 1
+    pendingReference: 0
+    events:
+    - eventName: onClick
+      methodName: ContinueBtn_Button_onClick
+      enabled: 1
+  - key: 1a2b3c4d5e6f4a7b8c9d0e1f2a3b4c14
+    fieldName: SkipBtn_Button
+    componentType: Button
+    lastHierarchyPath: Canvas/GuideOverlay/SkipBtn
+    lastObjectName: SkipBtn
+    active: 1
+    pendingReference: 0
+    events:
+    - eventName: onClick
+      methodName: SkipBtn_Button_onClick
+      enabled: 1
+  - key: 1a2b3c4d5e6f4a7b8c9d0e1f2a3b4c15
+    fieldName: Canvas_Canvas
+    componentType: Canvas
+    lastHierarchyPath: Canvas
+    lastObjectName: Canvas
+    active: 1
+    pendingReference: 0
+    events: []

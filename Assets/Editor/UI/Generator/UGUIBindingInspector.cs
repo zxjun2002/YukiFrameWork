@@ -1,8 +1,6 @@
 using System.Linq;
 using UnityEditor;
-using UnityEditor.SceneManagement;
 using UnityEngine;
-using UnityEngine.SceneManagement;
 
 [InitializeOnLoad]
 internal static class UGUIBindingInspector
@@ -12,25 +10,6 @@ internal static class UGUIBindingInspector
         Editor.finishedDefaultHeaderGUI += DrawHeader;
         EditorApplication.projectChanged += UGUIBindingAccess.ClearCache;
         Undo.undoRedoPerformed += OnUndoRedo;
-        EditorSceneManager.sceneSaved += OnSceneSaved;
-    }
-
-    private static void OnSceneSaved(Scene scene)
-    {
-        foreach (string guid in AssetDatabase.FindAssets("t:UGUIScriptGeneratorBindings"))
-        {
-            var settings = AssetDatabase.LoadAssetAtPath<UGUIScriptGeneratorBindings>(AssetDatabase.GUIDToAssetPath(guid));
-            if (settings == null) continue;
-            var root = UGUIBindingAccess.ResolveRoot(settings);
-            if (root == null || root.scene != scene) continue;
-            UGUIBindingAccess.CaptureRoot(settings, root);
-            foreach (var entry in settings.entries.Where(entry => entry.active))
-            {
-                var target = UGUIBindingAccess.ResolveTarget(root, entry);
-                if (target != null) UGUIBindingAccess.CaptureTarget(entry, target);
-            }
-            UGUIBindingAccess.Save(settings, false);
-        }
     }
 
     private static void OnUndoRedo()
@@ -47,9 +26,32 @@ internal static class UGUIBindingInspector
         if (editor.targets.Length != 1 || !(editor.target is GameObject selected) || !selected.scene.IsValid()) return;
         var root = UGUIBindingAccess.FindRoot(selected);
         if (root == null) return;
+
         var settings = UGUIBindingAccess.SettingsFor(root);
         UGUIBindingAccess.Upgrade(settings, root);
 
+        // 选中面板根节点时：已挂载 Binder 则统一交由下方 Binder Inspector 总控，避免顶部重复绘制
+        if (selected == root)
+        {
+            if (UGUIBindingAccess.FindBinder(root) != null) return;
+
+            EditorGUILayout.BeginVertical(EditorStyles.helpBox);
+            EditorGUILayout.LabelField("UI 面板接入 / 迁移 Binder", EditorStyles.boldLabel);
+            using (new EditorGUI.DisabledScope(EditorApplication.isPlayingOrWillChangePlaymode || EditorApplication.isCompiling))
+            {
+                if (settings != null)
+                {
+                    int activeCount = settings.entries.Count(entry => entry.active);
+                    EditorGUILayout.LabelField("待绑定引用", activeCount.ToString());
+                }
+                UGUIBindingInspectorGUI.DrawLegacyImportButton(root);
+                UGUIBindingInspectorGUI.DrawActions(root, settings, generateLabel: "生成 Binder", showBatchWindowButton: true, showConfigButton: false);
+            }
+            EditorGUILayout.EndVertical();
+            return;
+        }
+
+        // 选中子控件时：只编辑当前这一个控件的引用与事件
         EditorGUILayout.BeginVertical(EditorStyles.helpBox);
         EditorGUILayout.LabelField("UI 引用", EditorStyles.boldLabel);
         using (new EditorGUI.DisabledScope(true)) EditorGUILayout.ObjectField("所属面板", root, typeof(GameObject), true);
@@ -57,56 +59,108 @@ internal static class UGUIBindingInspector
         {
             if (settings != null)
             {
-                foreach (var entry in settings.entries.Where(entry => entry.active && UGUIBindingAccess.ResolveTarget(root, entry) == selected).ToArray())
+                foreach (var entry in settings.entries.Where(entry => entry.active && UGUIBindingAccess.ResolveTarget(root, settings, entry) == selected).ToArray())
                     UGUIBindingInspectorGUI.DrawEntry(settings, root, entry);
-                if (selected == root)
-                    EditorGUILayout.LabelField("已配置引用", settings.entries.Count(entry => entry.active).ToString());
             }
             UGUIBindingInspectorGUI.DrawAddReference(root, selected);
-            UGUIBindingInspectorGUI.DrawActions(root, settings);
+            UGUIBindingInspectorGUI.DrawActions(root, settings, generateLabel: "更新生成代码", showBatchWindowButton: false, showConfigButton: false);
         }
         EditorGUILayout.EndVertical();
+    }
+}
+
+[CustomEditor(typeof(UIBinderBase), true)]
+internal sealed class UIBinderInspector : Editor
+{
+    private bool showHistory;
+    private bool showRawFields;
+
+    public override void OnInspectorGUI()
+    {
+        var binder = (UIBinderBase)target;
+        var root = binder != null ? binder.gameObject : null;
+        var settings = UGUIBindingAccess.SettingsFor(root);
+        UGUIBindingAccess.Upgrade(settings, root);
+
+        EditorGUILayout.LabelField("UI Binder（面板总控）", EditorStyles.boldLabel);
+        if (settings == null)
+        {
+            EditorGUILayout.HelpBox("未找到对应的 .UIBindings.asset 配置，以下显示原始序列化字段。", MessageType.Info);
+            DrawDefaultInspector();
+            if (root != null) UGUIBindingInspectorGUI.DrawActions(root, null, generateLabel: "更新生成代码", showBatchWindowButton: true, showConfigButton: false);
+            return;
+        }
+
+        var activeEntries = settings.entries.Where(e => e.active).ToArray();
+        int missingCount = root != null
+            ? activeEntries.Count(entry => UGUIBindingAccess.ResolveTarget(root, settings, entry) == null)
+            : 0;
+        EditorGUILayout.LabelField("已配置引用", missingCount > 0 ? $"{activeEntries.Length}（缺失 {missingCount}）" : activeEntries.Length.ToString());
+
+        using (new EditorGUI.DisabledScope(EditorApplication.isPlayingOrWillChangePlaymode || EditorApplication.isCompiling))
+        {
+            foreach (var entry in activeEntries)
+                UGUIBindingInspectorGUI.DrawEntry(settings, root, entry);
+
+            UGUIBindingInspectorGUI.DrawLegacyImportButton(root);
+            UGUIBindingInspectorGUI.DrawActions(root, settings, generateLabel: "更新生成代码", showBatchWindowButton: true, showConfigButton: true);
+            UGUIBindingInspectorGUI.DrawHistorySection(settings, root, ref showHistory);
+        }
+
+        EditorGUILayout.Space(4);
+        showRawFields = EditorGUILayout.Foldout(showRawFields, "调试：原始序列化字段", true);
+        if (showRawFields)
+        {
+            using (new EditorGUI.DisabledScope(true))
+                DrawDefaultInspector();
+        }
     }
 }
 
 [CustomEditor(typeof(UGUIScriptGeneratorBindings))]
 internal sealed class UGUIBindingsAssetEditor : Editor
 {
-    private GameObject addTarget;
-
     public override void OnInspectorGUI()
     {
         var settings = (UGUIScriptGeneratorBindings)target;
         var root = UGUIBindingAccess.ResolveRoot(settings);
-        UGUIBindingAccess.Upgrade(settings, root);
-        EditorGUILayout.LabelField("UI 引用配置", EditorStyles.boldLabel);
-        EditorGUILayout.LabelField("面板类型", settings.panelTypeName);
-        var selectedRoot = (GameObject)EditorGUILayout.ObjectField("面板对象", root, typeof(GameObject), true);
-        if (selectedRoot != root && selectedRoot != null)
-        {
-            if (UGUIBindingAccess.PanelTypeName(selectedRoot) == settings.panelTypeName)
-            {
-                Undo.RecordObject(settings, "选择 UI 面板对象");
-                UGUIBindingAccess.CaptureRoot(settings, selectedRoot);
-                UGUIBindingAccess.Save(settings, false);
-                root = selectedRoot;
-            }
-            else Debug.LogWarning("请选择配置对应类型的面板对象。");
-        }
-        if (root == null) EditorGUILayout.HelpBox("请在场景或 Prefab 编辑模式中打开对应面板，以修改对象引用和生成代码。", MessageType.Info);
 
-        using (new EditorGUI.DisabledScope(EditorApplication.isPlayingOrWillChangePlaymode || EditorApplication.isCompiling))
+        EditorGUILayout.LabelField("UI 引用配置（只读概览）", EditorStyles.boldLabel);
+        EditorGUILayout.HelpBox("编辑引用与事件请直接选中面板根节点（Binder Inspector）、子控件，或使用批量窗口。", MessageType.Info);
+
+        EditorGUILayout.LabelField("面板类型", settings.panelTypeName);
+        if (!string.IsNullOrEmpty(settings.binderTypeName))
+            EditorGUILayout.LabelField("Binder 类型", settings.binderTypeName);
+        EditorGUILayout.LabelField("配置版本", $"v{settings.version}");
+
+        var activeEntries = settings.entries.Where(e => e.active).ToArray();
+        int historyCount = settings.entries.Count - activeEntries.Length;
+        EditorGUILayout.LabelField("引用统计", $"活跃 {activeEntries.Length} / 历史移除 {historyCount}");
+        if (settings.needsGeneration)
+            EditorGUILayout.HelpBox("存在未同步的修改，请选中面板后点击“更新生成代码”。", MessageType.Warning);
+
+        if (activeEntries.Length > 0)
         {
-            foreach (var entry in settings.entries.Where(entry => entry.active).ToArray())
-                UGUIBindingInspectorGUI.DrawEntry(settings, root, entry);
-            if (root != null)
+            EditorGUILayout.Space(4);
+            EditorGUILayout.BeginVertical(EditorStyles.helpBox);
+            foreach (var entry in activeEntries)
             {
-                addTarget = (GameObject)EditorGUILayout.ObjectField("新增对象", addTarget, typeof(GameObject), true);
-                if (addTarget != null && UGUIBindingAccess.FindRoot(addTarget) == root)
-                    UGUIBindingInspectorGUI.DrawAddReference(root, addTarget);
-                else if (addTarget != null) EditorGUILayout.HelpBox("新增对象必须属于当前面板。", MessageType.Warning);
+                string events = string.Join(", ", entry.events.Where(e => e.enabled).Select(e => e.eventName));
+                string eventText = events.Length > 0 ? $"  [监听: {events}]" : "";
+                EditorGUILayout.LabelField($"{entry.fieldName} ({entry.componentType}){eventText}", EditorStyles.miniBoldLabel);
+                if (!string.IsNullOrEmpty(entry.lastHierarchyPath))
+                    EditorGUILayout.LabelField($"    路径: {entry.lastHierarchyPath}", EditorStyles.miniLabel);
             }
-            UGUIBindingInspectorGUI.DrawActions(root, settings);
+            EditorGUILayout.EndVertical();
         }
+
+        EditorGUILayout.Space(4);
+        using (new EditorGUI.DisabledScope(root == null))
+        {
+            if (GUILayout.Button("定位面板对象"))
+                UGUIScriptGeneratorContext.SelectAndPing(root);
+        }
+        if (root == null)
+            EditorGUILayout.LabelField("提示：在场景或 Prefab 编辑模式打开对应面板后可快速定位。", EditorStyles.miniLabel);
     }
 }

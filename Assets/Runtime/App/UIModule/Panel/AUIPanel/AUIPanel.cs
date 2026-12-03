@@ -8,18 +8,20 @@ using UnityEngine.Pool;
 
 namespace Yuki
 {
-    public partial class AUIPanel : BasePanel
+    public partial class AUIPanel : BasePanel<AUIPanelBinder>
     {
         [Autowired] RedPointRepository redPointRepository;
         [Autowired] HttpAppService httpAppService;
         [Autowired] IUIManager uiManager;
-        
+
         List<UIListItemData> TestUIList_ItemDatas = new List<UIListItemData>();//定义列表项数据List
         private ObjectPool<GameObject> pool;
+
         UIListItemData SetIndexData_Item(int idx)//定义函数,获取下标对应的数据
         {
             return TestUIList_ItemDatas[idx];
         }
+
         #region 生命周期
         public override void Init(Camera uiCamera)
         {
@@ -29,7 +31,6 @@ namespace Yuki
         public override void OnShow(BasePanelArg arg = null)
         {
             base.OnShow(arg);
-            BindUIEvents();
             //最后写入数据并且赋值
             TestUIList_ItemDatas.Clear();
             // for (int i = 0; i < 100; i++)
@@ -42,9 +43,9 @@ namespace Yuki
             //     };
             //     TestUIList_ItemDatas.Add(itemData);
             // }
-            // TestUIList_UIList.SetIndexData = SetIndexData_Item;
-            // TestUIList_UIList.SetCount(TestUIList_ItemDatas.Count);
-            
+            // Binder.TestUIList_UIList.SetIndexData = SetIndexData_Item;
+            // Binder.TestUIList_UIList.SetCount(TestUIList_ItemDatas.Count);
+
             // for (int i = 0; i < 100; i++)
             // {
             //     UIListItemData itemData = null;
@@ -68,12 +69,12 @@ namespace Yuki
             //     TestUIList_ItemDatas.Add(itemData);
             // }
             //
-            // TestMultiUIList_UIListMulti.SetIndexData = SetIndexData_Item;
-            // TestMultiUIList_UIListMulti.SetCount(TestUIList_ItemDatas.Count);
-            
+            // Binder.TestMultiUIList_UIListMulti.SetIndexData = SetIndexData_Item;
+            // Binder.TestMultiUIList_UIListMulti.SetCount(TestUIList_ItemDatas.Count);
+
             // // await httpAppService.SendHttpReq(new Login_RequestHandler(114514, "Yuki"));
             // redPointRepository.Agg.SetCallback(RedPointKey.Play_LEVEL1,Play_LEVELRedDotCallback);
-            
+
             //构造数据
             List<BaseCellData> data = new List<BaseCellData>
             {
@@ -119,21 +120,13 @@ namespace Yuki
                 },
             };
             // 传入数据
-            Scroller_EnhancedScrollerController.SetData(data);
+            Binder.Scroller_EnhancedScrollerController.SetData(data);
         }
 
         public override void OnClose()
         {
             base.OnClose();
-            UnbindUIEvents();
             redPointRepository.Agg.DeleteCallback(RedPointKey.Play_LEVEL1, Play_LEVELRedDotCallback);
-        }
-        #endregion
-
-        #region 控件回调
-        void CheckBtn_Button_onClick()
-        {
-            uiManager.ClosePanel<AUIPanel>();
         }
         #endregion
 

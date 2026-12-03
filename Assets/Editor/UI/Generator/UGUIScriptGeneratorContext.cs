@@ -11,6 +11,7 @@ internal sealed partial class UGUIScriptGeneratorContext
 {
     public List<UIElement> uiElements = new List<UIElement>();
     public string scriptOutputPath = string.Empty;
+    public string existingScriptFolder = string.Empty;
     public GameObject rootNode;
     public bool isRootNodeChecked;
     public UGUIScriptGeneratorBindings bindings;
@@ -44,7 +45,19 @@ internal sealed partial class UGUIScriptGeneratorContext
         if (string.IsNullOrEmpty(e.selectedComponentType))
             e.selectedComponentType = GetDefaultComponentType(e.uiObject);
 
-        e.fieldName = $"{SanitizeIdentifier(e.uiObject.name)}_{e.selectedComponentType}";
+        string baseName = $"{SanitizeIdentifier(e.uiObject.name)}_{e.selectedComponentType}";
+        string candidate = baseName;
+        var used = new HashSet<string>(
+            uiElements.Where(other => other != null && other != e && !string.IsNullOrEmpty(other.fieldName))
+                .Select(other => other.fieldName),
+            StringComparer.Ordinal);
+        if (bindings != null)
+            used.UnionWith(bindings.entries.Where(entry => entry.key != e.bindingKey).Select(entry => entry.fieldName));
+
+        for (int suffix = 2; used.Contains(candidate) || UGUIBindingAccess.IsReservedMemberName(candidate); suffix++)
+            candidate = $"{baseName}_{suffix}";
+
+        e.fieldName = candidate;
     }
 
     internal UGUIEventBinding CreateEventBinding(UIElement element, string eventName)
@@ -72,9 +85,6 @@ internal sealed partial class UGUIScriptGeneratorContext
         if (available.Any(descriptor => descriptor.name == defaultEvent))
         {
             var callback = CreateEventBinding(element, defaultEvent);
-            // 老生成器只支持 Button/Toggle，保持这些控件原有的方法名。
-            if (element.isLocked && (IsButtonLike(element) || IsToggleLike(element)))
-                callback.methodName = element.fieldName + "Callback";
             element.events.Add(callback);
         }
         element.eventsInitialized = true;
@@ -85,6 +95,7 @@ internal sealed partial class UGUIScriptGeneratorContext
         if (string.IsNullOrEmpty(raw)) return "Field";
         raw = Regex.Replace(raw, @"\s+", "");
         raw = Regex.Replace(raw, @"[^\w]", "_");
+        if (raw.Length == 0) return "Field";
         if (char.IsDigit(raw[0])) raw = "_" + raw;
         return raw;
     }
@@ -120,7 +131,6 @@ internal sealed partial class UGUIScriptGeneratorContext
                 return c.GetType();
         }
 
-        // Transform 也是 Component，但不会出现在 GetComponents<Component>() 里？会的
         if (e.selectedComponentType == "Transform") return typeof(Transform);
         if (e.selectedComponentType == "GameObject") return typeof(GameObject);
 

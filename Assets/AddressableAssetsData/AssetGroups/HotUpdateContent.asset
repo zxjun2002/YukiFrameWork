@@ -60,13 +60,13 @@ MonoBehaviour:
     - content
     FlaggedDuringContentUpdateRestriction: 0
   - m_GUID: 940168ad961649a7b718ca4b3b3cdb67
-    m_Address: Panel/PnlTutorial
+    m_Address: Panel/TutorialPanel
     m_ReadOnly: 0
     m_SerializedLabels:
     - content
     FlaggedDuringContentUpdateRestriction: 0
   - m_GUID: 3c9f7e1b5a2d48c6b0e4f1a9d7c28e53
-    m_Address: Panel/PnlDialogue
+    m_Address: Panel/DialoguePanel
     m_ReadOnly: 0
     m_SerializedLabels:
     - content

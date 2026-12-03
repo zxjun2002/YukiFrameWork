@@ -30,7 +30,7 @@ namespace Yuki.Guide
             public AsyncOperationHandle<GuideDefinition> Asset;
             public GuideDefinition Definition;
             public BDTree Tree;
-            public PnlTutorial Panel;
+            public TutorialPanel Panel;
             public string Address;
             public bool Started;
             public bool Finishing;
@@ -63,7 +63,7 @@ namespace Yuki.Guide
 
         private readonly List<QueuedItem> _queue = new();
         private readonly HashSet<string> _completed = new(StringComparer.Ordinal);
-        private PnlTutorial _panel;
+        private TutorialPanel _panel;
         private Run _run;
 
         public static TutorialManager Instance { get; private set; }
@@ -105,14 +105,14 @@ namespace Yuki.Guide
             return labels;
         }
 
-        internal static void AttachPanel(PnlTutorial panel)
+        internal static void AttachPanel(TutorialPanel panel)
         {
             if (!panel) return;
             if (!Instance) new GameObject(nameof(TutorialManager)).AddComponent<TutorialManager>();
             Instance._panel = panel;
         }
 
-        internal static void DetachPanel(PnlTutorial panel)
+        internal static void DetachPanel(TutorialPanel panel)
         {
             if (!Instance || Instance._panel != panel) return;
             Instance.Cancel();
@@ -351,7 +351,7 @@ namespace Yuki.Guide
                 return UniTask.FromResult(GuideResult.Cancelled);
             if (!_panel || !_panel.isActiveAndEnabled)
             {
-                Debug.LogWarning("[Guide] 引导面板 PnlTutorial 尚未就绪，请先通过 UI 模块打开 PnlTutorial。", this);
+                Debug.LogWarning("[Guide] 引导面板 TutorialPanel 尚未就绪，请先通过 UI 模块打开 TutorialPanel。", this);
                 return UniTask.FromResult(GuideResult.Cancelled);
             }
 

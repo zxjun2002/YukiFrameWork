@@ -30,7 +30,7 @@ namespace Yuki.Dialogue
             public string Address;
             public DialogueContainer Container;
             public AsyncOperationHandle<DialogueContainer> Asset;
-            public PnlDialogue Panel;
+            public DialoguePanel Panel;
             public IReadOnlyDictionary<string, string> Variables;
             public Action<string> OnEvent;
             public CancellationToken Cancellation;
@@ -43,7 +43,7 @@ namespace Yuki.Dialogue
             public bool Finishing;
         }
 
-        private PnlDialogue _panel;
+        private DialoguePanel _panel;
         private Run _run;
 
         public static DialogueManager Instance { get; private set; }
@@ -63,14 +63,14 @@ namespace Yuki.Dialogue
 
         public string CurrentDialogueKey => _run?.Container ? _run.Container.name : _run?.Address;
 
-        internal static void AttachPanel(PnlDialogue panel)
+        internal static void AttachPanel(DialoguePanel panel)
         {
             if (!panel) return;
             if (!Instance) new GameObject(nameof(DialogueManager)).AddComponent<DialogueManager>();
             Instance._panel = panel;
         }
 
-        internal static void DetachPanel(PnlDialogue panel)
+        internal static void DetachPanel(DialoguePanel panel)
         {
             if (!Instance || Instance._panel != panel) return;
             Instance.Cancel();
@@ -142,7 +142,7 @@ namespace Yuki.Dialogue
                 return UniTask.FromResult(DialogueResult.Cancelled);
             if (!_panel || !_panel.isActiveAndEnabled)
             {
-                Debug.LogWarning("[Dialogue] 对话面板 PnlDialogue 尚未就绪，请先通过 UI 模块打开 PnlDialogue。", this);
+                Debug.LogWarning("[Dialogue] 对话面板 DialoguePanel 尚未就绪，请先通过 UI 模块打开 DialoguePanel。", this);
                 return UniTask.FromResult(DialogueResult.Cancelled);
             }
 

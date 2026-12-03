@@ -11,6 +11,8 @@ public class UIElement
     public string selectedComponentType;
     public bool isLocked;
     public string bindingKey;
+    public string lastHierarchyPath;
+    public string lastObjectName;
     public bool eventsInitialized;
     public List<UGUIEventBinding> events = new List<UGUIEventBinding>();
 
@@ -28,7 +30,7 @@ public class UIElement
             return Array.Empty<string>();
 
         return uiObject.GetComponents<Component>()
-            .Where(c => c != null)
+            .Where(c => c != null && !(c is UIBinderBase))
             .Select(c => c.GetType().Name)
             .Prepend("GameObject")
             .Prepend("Transform")

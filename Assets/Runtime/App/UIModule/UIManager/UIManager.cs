@@ -58,6 +58,7 @@ public class UIManager:IUIManager, IDisposable
             throw new InvalidOperationException($"界面 {panelName} 尚未加载，请先调用 OpenPanelAsync。");
         }
         _opelPanelDict.Add(panelName, panel);
+        panel.BindUIBinder();
         panel.OnShow(panelArg);
         panel.SetPanelOrder(_sortinglayer);
         _sortinglayer++;
@@ -98,6 +99,7 @@ public class UIManager:IUIManager, IDisposable
             throw new Exception("界面未打开" + panelName);
         }
         panel.OnClose();
+        panel.UnbindUIBinder();
         if (_opelPanelDict.ContainsKey(panelName))
         {
             _opelPanelDict.Remove(panelName);
@@ -123,7 +125,12 @@ public class UIManager:IUIManager, IDisposable
     {
         if (_disposed) return;
         _disposed = true;
-        foreach (var panel in _opelPanelDict.Values) if (panel != null) panel.OnClose();
+        foreach (var panel in _opelPanelDict.Values)
+        {
+            if (panel == null) continue;
+            panel.OnClose();
+            panel.UnbindUIBinder();
+        }
         foreach (var panel in _buffPanelDict.Values) if (panel != null) GameObject.Destroy(panel.gameObject);
         foreach (var handle in _prefabHandles.Values) if (handle.IsValid()) Addressables.Release(handle);
         _opelPanelDict.Clear();

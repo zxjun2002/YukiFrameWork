@@ -52,8 +52,8 @@ public class GameSettingMgr : InjectableMonoBehaviour
         eventCenter.EventTrigger(new StringEventData(CustomEventType.TestEventWithParam,configTable.GetConfig<BuffRacastSet>().GetBuffCt(101,1).buffName));
         eventCenter.EventTrigger(CustomEventType.TestEventWithoutParam);
         uiManager.Init(uiCamera);
-        await uiManager.OpenPanelAsync<PnlTutorial>();
-        await uiManager.OpenPanelAsync<PnlDialogue>();
+        await uiManager.OpenPanelAsync<TutorialPanel>();
+        await uiManager.OpenPanelAsync<DialoguePanel>();
         await uiManager.OpenPanelAsync<AUIPanel>();
         builder.Repeat(3)
             .Sequence()

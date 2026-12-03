@@ -9,26 +9,35 @@ internal sealed partial class UGUIScriptGeneratorContext
     internal bool GenerateScript()
     {
         try { return GenerateScripts(); }
-        catch (Exception exception) { Debug.LogError($"[UGUI ScriptGen] 生成失败：{exception.Message}"); return false; }
+        catch (Exception exception)
+        {
+            Debug.LogError($"[UGUI ScriptGen] 生成失败：{exception.Message}");
+            return false;
+        }
     }
 
     internal bool GenerateScripts()
     {
-        if (string.IsNullOrEmpty(scriptOutputPath))
+        if (rootNode == null)
+        {
+            Debug.LogError("Please assign a consistent root node (BasePanel or ending with 'Panel').");
+            return false;
+        }
+
+        string className = UGUIBindingAccess.PanelClassName(rootNode);
+        string targetFolderPath = ResolveTargetFolder(className);
+        if (string.IsNullOrEmpty(targetFolderPath))
         {
             Debug.LogError("Please provide a valid script output path.");
             return false;
         }
 
-        if (rootNode == null)
-        {
-            Debug.LogError("Please assign a consistent root node (ending with 'UIPanel').");
-            return false;
-        }
-
         RestoreBindings();
-        if (uiElements.Any(element => element != null && element.isLocked && element.uiObject == null))
-            throw new InvalidOperationException("存在未找到对象的 UI 引用，请在 Inspector 中重新赋值或移除后再生成。");
+        var missingElement = uiElements.FirstOrDefault(element => element != null && element.isLocked && element.uiObject == null);
+        if (missingElement != null)
+            throw new InvalidOperationException(
+                $"存在丢失引用的 UI 条目 \"{missingElement.fieldName}\"（原路径：{missingElement.lastHierarchyPath}），请点击“自动重连”、重新指定或移除后再生成。");
+
         // 刷新新控件字段名
         foreach (var e in uiElements)
             AutoUpdateFieldNameForNew(e);
@@ -48,51 +57,50 @@ internal sealed partial class UGUIScriptGeneratorContext
             GameObject elementRoot = FindRootNode(element.uiObject);
             if (elementRoot != rootNode)
             {
-                Debug.LogError($"UI Element {element.uiObject.name} has a different root node.");
+                Debug.LogError($"UI Element {element.uiObject.name} 不属于面板根节点 {rootNode.name}。");
                 return false;
             }
         }
 
-        var panel = rootNode.GetComponent<BasePanel>();
-        string className = panel != null ? panel.GetType().Name : rootNode.name;
-        if (panel != null) NameSpaceName = panel.GetType().Namespace ?? string.Empty;
+        NameSpaceName = UGUIBindingAccess.PanelNamespace(rootNode);
         if (SanitizeIdentifier(className) != className)
             throw new InvalidOperationException("面板名称必须是有效的 C# 类名。");
+        if (!className.EndsWith("Panel", StringComparison.Ordinal) || className == "Panel" || className == "BasePanel")
+            throw new InvalidOperationException($"受 UIManager 管理的面板命名必须统一以 \"Panel\" 结尾（规范：XXXPanel），当前为 \"{className}\"。");
 
-        string classFolderPath = Path.Combine(scriptOutputPath, className);
-        Directory.CreateDirectory(classFolderPath);
+        Directory.CreateDirectory(targetFolderPath);
 
-        string bindFilePath = Path.Combine(classFolderPath, className + ".Bind.cs");
-        // 先完成旧文件迁移及增量补全，确认业务代码能被保留后再写文件。
-        var eventScripts = BuildEventScriptContents(bindFilePath, className, uiElements);
-        string viewScriptContent = GenerateViewScriptContent(className, uiElements);
-        SaveBindings(classFolderPath, string.IsNullOrEmpty(NameSpaceName) ? className : $"{NameSpaceName}.{className}");
+        // 先构造全部目标文件内容，确保无异常再写入磁盘
+        var generatedFiles = BuildGeneratedScripts(targetFolderPath, className, uiElements);
 
-        // View.cs 每次覆盖
-        string viewFilePath = Path.Combine(classFolderPath, className + ".View.cs");
-        WriteScriptIfChanged(viewFilePath, viewScriptContent);
+        string fullPanelName = string.IsNullOrEmpty(NameSpaceName) ? className : $"{NameSpaceName}.{className}";
+        string fullBinderName = string.IsNullOrEmpty(NameSpaceName)
+            ? UGUIBindingAccess.BinderClassName(className)
+            : $"{NameSpaceName}.{UGUIBindingAccess.BinderClassName(className)}";
 
-        // 先保存主业务文件，再替换旧 Bind，避免先覆盖旧业务代码。
-        foreach (var script in eventScripts.OrderBy(script => script.Key == bindFilePath ? 1 : 0))
-            WriteScriptIfChanged(script.Key, script.Value);
+        SaveBindings(targetFolderPath, className, fullPanelName, fullBinderName);
 
-        foreach (var element in uiElements.Where(e => e.uiObject != null)) element.isLocked = true;
+        foreach (var pair in generatedFiles)
+            WriteScriptIfChanged(pair.Key, pair.Value);
 
-        // 关键：把“待挂载/待赋值”写到 SessionState，等待编译结束后自动执行
-        UGUIScriptGeneratorPendingApplier.SetPending(rootNode,
-            string.IsNullOrEmpty(NameSpaceName) ? className : $"{NameSpaceName}.{className}", uiElements);
+        foreach (var element in uiElements.Where(e => e != null && e.uiObject != null))
+            element.isLocked = true;
+
+        // 把待挂载/待赋值信息写入 SessionState，编译完成后自动挂 Binder 并赋引用
+        UGUIScriptGeneratorPendingApplier.SetPending(rootNode, fullPanelName, fullBinderName, uiElements);
 
         bindings.needsGeneration = false;
         UGUIBindingAccess.Save(bindings, false);
 
         AssetDatabase.Refresh();
 
-        Debug.Log($"Scripts generated at: {classFolderPath} (will auto-attach after compile)");
+        Debug.Log($"[UGUI ScriptGen] Binder 与事件契约已生成：{targetFolderPath}（编译后自动挂载并赋值）");
         return true;
     }
 
     internal static void WriteScriptIfChanged(string path, string content)
     {
-        if (!File.Exists(path) || File.ReadAllText(path) != content) File.WriteAllText(path, content);
+        if (!File.Exists(path) || File.ReadAllText(path) != content)
+            File.WriteAllText(path, content);
     }
 }

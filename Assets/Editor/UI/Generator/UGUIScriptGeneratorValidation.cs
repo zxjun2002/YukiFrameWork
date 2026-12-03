@@ -7,9 +7,9 @@ internal sealed partial class UGUIScriptGeneratorContext
 {
     internal enum ConflictType
     {
-        DuplicateNameDifferentObject,
         DuplicateSameObjectSameType,
-        FieldNameConflict
+        FieldNameConflict,
+        InvalidFieldName
     }
 
     internal class ConflictInfo
@@ -23,34 +23,7 @@ internal sealed partial class UGUIScriptGeneratorContext
 
     internal ConflictInfo ValidateConflicts()
     {
-        // 1) 不同物体同名
-        var nameGroups = uiElements
-            .Where(e => e != null && e.uiObject != null)
-            .GroupBy(e => e.uiObject.name);
-
-        foreach (var g in nameGroups)
-        {
-            var objs = g.Select(x => x.uiObject).Distinct().ToList();
-            if (objs.Count <= 1) continue;
-
-            var a = objs[0];
-            var b = objs[1];
-
-            return new ConflictInfo
-            {
-                type = ConflictType.DuplicateNameDifferentObject,
-                title = "生成失败：不同物体同名冲突",
-                oldObj = a,
-                newObj = b,
-                message =
-                    $"名称冲突：\"{g.Key}\"\n\n" +
-                    $"物体A路径：{GetHierarchyPath(a)}\n" +
-                    $"物体B路径：{GetHierarchyPath(b)}\n\n" +
-                    "处理建议：请修改其中一个 GameObject 的名字（不同物体不允许同名）。"
-            };
-        }
-
-        // 2) 同物体同类型重复
+        // 1) 同物体同类型重复
         var dupSameObjSameType = uiElements
             .Where(e => e != null && e.uiObject != null)
             .GroupBy(e => (e.uiObject, e.selectedComponentType))
@@ -72,14 +45,28 @@ internal sealed partial class UGUIScriptGeneratorContext
             };
         }
 
-        // 3) 字段名冲突
+        // 2) 字段名合法性与保留字检查
+        foreach (var e in uiElements.Where(e => e != null && !string.IsNullOrEmpty(e.fieldName)))
+        {
+            if (SanitizeIdentifier(e.fieldName) != e.fieldName || UGUIBindingAccess.IsReservedMemberName(e.fieldName))
+            {
+                return new ConflictInfo
+                {
+                    type = ConflictType.InvalidFieldName,
+                    title = "生成失败：字段名不合法",
+                    oldObj = e.uiObject,
+                    message = $"字段名 \"{e.fieldName}\" 不是有效的 C# 标识符，或与 MonoBehaviour/UIBinderBase 保留成员冲突。"
+                };
+            }
+        }
+
+        // 3) 字段名冲突（不同物体允许同名，只要字段名唯一即可）
         var groupsByField = uiElements
-            .Where(e => e != null && e.uiObject != null)
+            .Where(e => e != null && !string.IsNullOrEmpty(e.fieldName))
             .GroupBy(e => e.fieldName);
 
         foreach (var g in groupsByField)
         {
-            if (string.IsNullOrEmpty(g.Key)) continue;
             var list = g.ToList();
             if (list.Count <= 1) continue;
 
@@ -96,7 +83,7 @@ internal sealed partial class UGUIScriptGeneratorContext
                     $"字段名冲突：\"{g.Key}\"\n\n" +
                     $"物体A路径：{GetHierarchyPath(a)}\n" +
                     $"物体B路径：{GetHierarchyPath(b)}\n\n" +
-                    "处理建议：修改新控件名字/类型（老字段名不会被改动）。"
+                    "处理建议：重命名其中一条引用的字段名。"
             };
         }
 
@@ -144,19 +131,22 @@ internal sealed partial class UGUIScriptGeneratorContext
             return;
         }
 
-        GameObject initialRoot = null;
-        foreach (var e in uiElements)
+        GameObject initialRoot = rootNode;
+        if (initialRoot == null)
         {
-            if (e != null && e.uiObject != null)
+            foreach (var e in uiElements)
             {
-                initialRoot = FindRootNode(e.uiObject);
-                break;
+                if (e != null && e.uiObject != null)
+                {
+                    initialRoot = FindRootNode(e.uiObject);
+                    break;
+                }
             }
         }
 
         if (initialRoot == null)
         {
-            Debug.LogError("未找到当前UI元素符合条件的根节点");
+            Debug.LogError("未找到当前UI元素符合条件的根节点（请确保根节点挂载 BasePanel 或以 Panel 结尾）");
             return;
         }
 
@@ -170,7 +160,7 @@ internal sealed partial class UGUIScriptGeneratorContext
             if (elementRoot != rootNode)
             {
                 isRootNodeChecked = false;
-                Debug.LogError($"UI Element {element.uiObject.name} 有不同的节点");
+                Debug.LogError($"UI Element {element.uiObject.name} 不属于面板根节点 {rootNode.name}");
                 element.uiObject = null;
                 return;
             }
@@ -178,7 +168,6 @@ internal sealed partial class UGUIScriptGeneratorContext
 
         isRootNodeChecked = true;
         RestoreBindings();
-        Debug.Log($"All UI elements have the same root node: {rootNode.name}");
     }
 
     internal string GetHierarchyPath(GameObject go)
@@ -209,37 +198,5 @@ internal sealed partial class UGUIScriptGeneratorContext
 
         if (SceneView.lastActiveSceneView != null)
             SceneView.lastActiveSceneView.FrameSelected();
-    }
-
-    internal List<GameObject> GetSameNameOthers(GameObject current)
-    {
-        if (current == null) return new List<GameObject>();
-        string n = current.name;
-
-        return uiElements
-            .Where(e => e != null && e.uiObject != null && e.uiObject != current && e.uiObject.name == n)
-            .Select(e => e.uiObject)
-            .Distinct()
-            .ToList();
-    }
-
-    internal void SelectOtherSameName(GameObject current)
-    {
-        var others = GetSameNameOthers(current);
-        if (others.Count == 0) return;
-
-        if (others.Count == 1)
-        {
-            SelectAndPing(others[0]);
-            return;
-        }
-
-        var menu = new GenericMenu();
-        foreach (var go in others)
-        {
-            string label = $"{GetHierarchyPath(go)}";
-            menu.AddItem(new GUIContent(label), false, () => SelectAndPing(go));
-        }
-        menu.ShowAsContext();
     }
 }

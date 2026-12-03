@@ -22,6 +22,111 @@ internal static class UGUIScriptGeneratorSource
         throw new InvalidOperationException($"类 {className} 的大括号未闭合，业务脚本未被覆盖。");
     }
 
+    internal static bool IsPartialClass(string source, string className)
+    {
+        if (string.IsNullOrEmpty(source) || string.IsNullOrEmpty(className)) return false;
+        string code = MaskNonCode(source);
+        return Regex.IsMatch(code, @"\bpartial\s+class\s+@?" + Regex.Escape(className) + @"\b");
+    }
+
+    internal static string EnsurePartialAndBinderBase(string source, string className, string binderClassName)
+    {
+        if (string.IsNullOrEmpty(source) || string.IsNullOrEmpty(className)) return source;
+
+        string result = source;
+
+        // 1) 自动补全 partial 关键字（仅改类声明头，不触碰类体内业务代码）
+        if (!IsPartialClass(result, className))
+        {
+            string code = MaskNonCode(result);
+            var matches = Regex.Matches(code, @"\bclass\s+@?" + Regex.Escape(className) + @"\b");
+            if (matches.Count != 1)
+                throw new InvalidOperationException($"无法唯一定位主类 {className}，请检查类声明。业务脚本未被覆盖。");
+            result = result.Insert(matches[0].Index, "partial ");
+        }
+
+        // 2) 若直接继承自非泛型 BasePanel，自动升级为 BasePanel<{binderClassName}>
+        if (!string.IsNullOrEmpty(binderClassName))
+        {
+            string code = MaskNonCode(result);
+            var match = Regex.Match(code, @"\bclass\s+@?" + Regex.Escape(className) + @"\b");
+            if (match.Success)
+            {
+                int brace = code.IndexOf('{', match.Index + match.Length);
+                if (brace > match.Index + match.Length)
+                {
+                    int headerStart = match.Index + match.Length;
+                    string header = code.Substring(headerStart, brace - headerStart);
+                    int colon = header.IndexOf(':');
+                    if (colon >= 0)
+                    {
+                        string baseList = header.Substring(colon + 1);
+                        var baseMatch = Regex.Match(baseList, @"\bBasePanel\b(?!\s*<)");
+                        if (baseMatch.Success)
+                        {
+                            int replaceAt = headerStart + colon + 1 + baseMatch.Index;
+                            result = result.Remove(replaceAt, baseMatch.Length)
+                                .Insert(replaceAt, $"BasePanel<{binderClassName}>");
+                        }
+                    }
+                }
+            }
+        }
+
+        return result;
+    }
+
+    internal static bool ImplementsInterface(string source, string className, string interfaceName)
+    {
+        if (string.IsNullOrEmpty(source) || string.IsNullOrEmpty(className) || string.IsNullOrEmpty(interfaceName))
+            return false;
+        string code = MaskNonCode(source);
+        var match = Regex.Match(code, @"\bclass\s+@?" + Regex.Escape(className) + @"\b");
+        if (!match.Success) return false;
+        int brace = code.IndexOf('{', match.Index + match.Length);
+        if (brace < 0) return false;
+        string header = code.Substring(match.Index + match.Length, brace - (match.Index + match.Length));
+        int colon = header.IndexOf(':');
+        if (colon < 0) return false;
+        string baseList = header.Substring(colon + 1);
+        return Regex.IsMatch(baseList, @"\b" + Regex.Escape(interfaceName) + @"\b");
+    }
+
+    internal static string EnsureInterfaceImplemented(string source, string className, string interfaceName)
+    {
+        if (ImplementsInterface(source, className, interfaceName)) return source;
+        string code = MaskNonCode(source);
+        var match = Regex.Match(code, @"\bclass\s+@?" + Regex.Escape(className) + @"\b");
+        if (!match.Success)
+            throw new InvalidOperationException($"无法定位类 {className}，请检查类声明。");
+        int brace = code.IndexOf('{', match.Index + match.Length);
+        if (brace < 0)
+            throw new InvalidOperationException($"类 {className} 缺少开始大括号。");
+
+        string header = code.Substring(match.Index + match.Length, brace - (match.Index + match.Length));
+        int whereIndex = header.IndexOf("where", StringComparison.Ordinal);
+        int insertRel = whereIndex >= 0 ? whereIndex : header.Length;
+        int insertAbs = match.Index + match.Length + insertRel;
+        while (insertAbs > match.Index + match.Length && char.IsWhiteSpace(source[insertAbs - 1]))
+            insertAbs--;
+
+        bool hasColon = header.Substring(0, insertRel).Contains(':');
+        string addition = hasColon ? $", {interfaceName}" : $" : {interfaceName}";
+        return source.Insert(insertAbs, addition);
+    }
+
+    internal static bool ContainsInterfaceMethod(string source, string interfaceName, string methodName)
+    {
+        if (string.IsNullOrEmpty(source) || string.IsNullOrEmpty(methodName)) return false;
+        string code = MaskNonCode(source);
+        // 显式接口实现：void IAUIPanelEvents.CheckBtn_Button_onClick(
+        if (!string.IsNullOrEmpty(interfaceName) &&
+            Regex.IsMatch(code, @"\bvoid\s+(?:[\w\.]+\.)?@?" + Regex.Escape(interfaceName) + @"\s*\.\s*@?" + Regex.Escape(methodName) + @"\s*\("))
+            return true;
+        // 隐式接口实现：public void CheckBtn_Button_onClick(
+        return Regex.IsMatch(code, @"\bpublic\s+(?:(?:virtual|override|sealed|async|new)\s+)*void\s+@?" + Regex.Escape(methodName) + @"\s*\(");
+    }
+
     internal static string AppendMembers(string source, string className, string members)
     {
         if (string.IsNullOrWhiteSpace(members)) return source;
@@ -30,24 +135,6 @@ internal static class UGUIScriptGeneratorSource
         int insertAt = string.IsNullOrWhiteSpace(source.Substring(lineStart, body.Item2 - lineStart)) ? lineStart : body.Item2;
         string prefix = insertAt > 0 && source[insertAt - 1] == '\n' ? "" : "\n";
         return source.Insert(insertAt, prefix + "\n" + members.Trim('\r', '\n') + "\n");
-    }
-
-    internal static string MergeLegacyMembers(string panel, string legacy, string className)
-    {
-        var body = ClassBody(legacy, className);
-        string code = MaskNonCode(legacy);
-        string outside = code.Substring(0, body.Item1) + code.Substring(body.Item2 + 1);
-        if (Regex.Matches(outside, @"\b(class|struct|interface|enum|delegate)\b").Count != 1 ||
-            outside.Contains('[') || Regex.IsMatch(outside, @"\bextern\s+alias\b"))
-            throw new InvalidOperationException("旧 Bind.cs 包含额外类型、类型属性或 extern alias，请先移入主 .cs。旧脚本未被覆盖。");
-
-        string prefix = code.Substring(0, body.Item1);
-        foreach (Match directive in Regex.Matches(prefix, @"(?m)^[ \t]*using[ \t]+[^;\r\n]+;"))
-        {
-            string statement = legacy.Substring(directive.Index, directive.Length).Trim();
-            if (!MaskNonCode(panel).Contains(statement)) panel = statement + "\n" + panel;
-        }
-        return AppendMembers(panel, className, legacy.Substring(body.Item1 + 1, body.Item2 - body.Item1 - 1));
     }
 
     internal static string MaskNonCode(string source)

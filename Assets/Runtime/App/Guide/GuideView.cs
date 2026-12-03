@@ -13,8 +13,6 @@ namespace Yuki.Guide
         private static readonly int SliderXId = Shader.PropertyToID("_SliderX");
         private static readonly int SliderYId = Shader.PropertyToID("_SliderY");
 
-        private static readonly Color Accent = new(.47f, .9f, 1f);
-        private static readonly Color Surface = new(.07f, .12f, .19f, .98f);
         private static readonly Color Shade = new(0f, 0f, 0f, .65f);
 
         private readonly RectTransform _root;
@@ -26,13 +24,13 @@ namespace Yuki.Guide
         private readonly GuideRaycaster _raycaster;
         private readonly Image _holeGuard;
         private readonly Text _hint;
+        private readonly Image _tipBoxImage;
         private readonly RectTransform _tipBox;
         private readonly Image _tipPortrait;
         private readonly Text _tipSpeaker;
         private readonly Text _tipBody;
         private readonly Button _tipContinue;
         private readonly Button _skip;
-        private readonly Font _font;
         private readonly bool _forced;
         private readonly float _shrinkTime;
 
@@ -46,19 +44,38 @@ namespace Yuki.Guide
         private float _shrinkVelocityX;
         private float _shrinkVelocityY;
 
-        public GuideView(Canvas canvas, GuideMode mode, Font font, Shader maskShader, float shrinkTime, Action skip)
+        public GuideView(Canvas canvas, TutorialPanelBinder binder, GuideMode mode, Shader maskShader, float shrinkTime)
         {
+            if (binder == null || binder.GuideOverlay_RectTransform == null)
+                throw new InvalidOperationException("[Guide] TutorialPanel 缺少 TutorialPanelBinder 或预制体节点引用，请检查 TutorialPanel.prefab。");
+
             _forced = mode == GuideMode.Forced;
             _shrinkTime = Mathf.Max(0f, shrinkTime);
-            _root = RectUnder(canvas.transform, "Guide Overlay");
-            Stretch(_root, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
-            _font = font ? font : Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+
+            _root = binder.GuideOverlay_RectTransform;
+            _root.gameObject.SetActive(true);
+
+            _mask = binder.InputMask_Image;
+            _holeGuard = binder.HoleGuard_Image;
+            _border[0] = binder.FocusBorderLeft_Image;
+            _border[1] = binder.FocusBorderRight_Image;
+            _border[2] = binder.FocusBorderBottom_Image;
+            _border[3] = binder.FocusBorderTop_Image;
+            _hint = binder.Hint_Text;
+            _tipBoxImage = binder.TipBox_Image;
+            _tipBox = _tipBoxImage.rectTransform;
+            _tipPortrait = binder.TipPortrait_Image;
+            _tipSpeaker = binder.TipSpeaker_Text;
+            _tipBody = binder.TipBody_Text;
+            _tipContinue = binder.ContinueBtn_Button;
+            _skip = binder.SkipBtn_Button;
 
             var shader = _forced ? (maskShader ? maskShader : Shader.Find(RectMaskShaderName)) : null;
             if (shader)
             {
-                _mask = ImageUnder(_root, "Input Mask", Shade, true);
-                Stretch(_mask.rectTransform, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
+                _mask.color = Shade;
+                _mask.raycastTarget = true;
+                _mask.enabled = true;
                 _maskMaterial = new Material(shader);
                 _mask.material = _maskMaterial;
                 _maskMaterial.SetVector(CenterId, Vector4.zero);
@@ -67,38 +84,32 @@ namespace Yuki.Guide
             }
             else
             {
+                _mask.enabled = false;
+                _mask.material = null;
                 _shade = new Image[4];
-                for (int i = 0; i < 4; i++) _shade[i] = ImageUnder(_root, "Input Mask", Shade, _forced);
+                int insertIndex = _mask.transform.GetSiblingIndex();
+                for (int i = 0; i < 4; i++)
+                {
+                    _shade[i] = ImageUnder(_root, "Fallback Shade", Shade, _forced);
+                    _shade[i].transform.SetSiblingIndex(insertIndex + i);
+                }
             }
 
-            _holeGuard = ImageUnder(_root, "Target Raycast Guard", Color.clear, _forced);
+            _holeGuard.raycastTarget = _forced;
+            _holeGuard.enabled = false;
             _raycaster = canvas.GetComponent<GuideRaycaster>();
             if (_raycaster) _raycaster.Hole = _holeGuard.gameObject;
-            for (int i = 0; i < 4; i++) _border[i] = ImageUnder(_root, "Focus Border", Accent);
 
-            _hint = TextUnder(_root, "Hint", 26, TextAnchor.MiddleCenter);
-            var hintBackdrop = _hint.gameObject.AddComponent<Outline>();
-            hintBackdrop.effectColor = Color.black;
-            hintBackdrop.effectDistance = new Vector2(2, -2);
-            Stretch(_hint.rectTransform, new Vector2(.08f, 1f), new Vector2(.92f, 1f),
-                new Vector2(0, -100), new Vector2(0, -54));
+            for (int i = 0; i < 4; i++)
+                if (_border[i]) _border[i].enabled = false;
 
-            _tipBox = ImageUnder(_root, "Guide Tip", Surface, _forced).rectTransform;
-            Stretch(_tipBox, new Vector2(.08f, .06f), new Vector2(.92f, .36f), Vector2.zero, Vector2.zero);
-            _tipPortrait = ImageUnder(_tipBox, "Portrait", Color.white);
-            Place(_tipPortrait.rectTransform, new Vector2(0, .5f), new Vector2(72, 0), new Vector2(100, 120));
-            _tipPortrait.preserveAspect = true;
-            _tipSpeaker = TextUnder(_tipBox, "Speaker", 24, TextAnchor.UpperLeft);
-            _tipSpeaker.color = Accent;
-            _tipBody = TextUnder(_tipBox, "Body", 24, TextAnchor.UpperLeft);
-            _tipContinue = ButtonUnder(_tipBox, "Continue", "继续", () => _onTipContinue?.Invoke());
-            Place((RectTransform)_tipContinue.transform, new Vector2(1f, 0f), new Vector2(-84, 36), new Vector2(128, 42));
+            _hint.text = string.Empty;
+            _tipBoxImage.raycastTarget = _forced;
             _tipBox.gameObject.SetActive(false);
-
-            _skip = ButtonUnder(_root, "Skip Guide", "跳过引导", skip);
-            Place((RectTransform)_skip.transform, Vector2.one, new Vector2(-78, -37), new Vector2(132, 46));
             _skip.gameObject.SetActive(false);
         }
+
+        internal void TriggerTipContinue() => _onTipContinue?.Invoke();
 
         public void ShowClick(object owner, Button target, string hint)
         {
@@ -220,10 +231,10 @@ namespace Yuki.Guide
 
         private void ApplyMask(Rect screen, bool hasTarget, Rect hole, Rect visualHole)
         {
-            if (_mask)
+            if (_mask && _maskMaterial)
             {
                 _mask.enabled = _forced;
-                if (_forced && _maskMaterial)
+                if (_forced)
                 {
                     if (hasTarget)
                     {
@@ -294,58 +305,43 @@ namespace Yuki.Guide
 
         public void Dispose()
         {
+            _owner = null;
+            _target = null;
+            _onTipContinue = null;
+
             if (_raycaster)
             {
                 _raycaster.Hole = null;
                 _raycaster.Target = null;
             }
+            if (_mask)
+            {
+                _mask.material = null;
+                _mask.enabled = false;
+            }
             if (_maskMaterial) DestroyObject(_maskMaterial);
-            if (!_root) return;
-            _root.gameObject.SetActive(false);
-            DestroyObject(_root.gameObject);
-        }
-
-        private Button ButtonUnder(Transform parent, string name, string label, Action onClick)
-        {
-            var image = ImageUnder(parent, name, Accent, true);
-            var button = image.gameObject.AddComponent<Button>();
-            button.targetGraphic = image;
-            button.navigation = new Navigation { mode = Navigation.Mode.None };
-            button.onClick.AddListener(() => onClick());
-            var text = TextUnder(image.transform, "Label", 20, TextAnchor.MiddleCenter);
-            text.text = label;
-            text.color = Surface;
-            Stretch(text.rectTransform, Vector2.zero, Vector2.one, new Vector2(8, 0), new Vector2(-8, 0));
-            return button;
-        }
-
-        private Text TextUnder(Transform parent, string name, int size, TextAnchor alignment)
-        {
-            var text = RectUnder(parent, name).gameObject.AddComponent<Text>();
-            text.font = _font;
-            text.fontSize = size;
-            text.color = Color.white;
-            text.alignment = alignment;
-            text.raycastTarget = false;
-            text.resizeTextForBestFit = true;
-            text.resizeTextMinSize = 14;
-            text.resizeTextMaxSize = size;
-            return text;
+            if (_shade != null)
+            {
+                foreach (var img in _shade)
+                    if (img) DestroyObject(img.gameObject);
+            }
+            if (_holeGuard) _holeGuard.enabled = false;
+            for (int i = 0; i < 4; i++)
+                if (_border[i]) _border[i].enabled = false;
+            if (_hint) _hint.text = string.Empty;
+            if (_tipBox) _tipBox.gameObject.SetActive(false);
+            if (_skip) _skip.gameObject.SetActive(false);
+            if (_root) _root.gameObject.SetActive(false);
         }
 
         private static Image ImageUnder(Transform parent, string name, Color color, bool raycast = false)
         {
-            var image = RectUnder(parent, name).gameObject.AddComponent<Image>();
+            var rect = (RectTransform)new GameObject(name, typeof(RectTransform)).transform;
+            rect.SetParent(parent, false);
+            var image = rect.gameObject.AddComponent<Image>();
             image.color = color;
             image.raycastTarget = raycast;
             return image;
-        }
-
-        private static RectTransform RectUnder(Transform parent, string name)
-        {
-            var rect = (RectTransform)new GameObject(name, typeof(RectTransform)).transform;
-            rect.SetParent(parent, false);
-            return rect;
         }
 
         private static void SetBounds(RectTransform rect, Rect bounds) =>

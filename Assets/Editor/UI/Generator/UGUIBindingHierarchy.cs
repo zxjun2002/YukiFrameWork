@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Linq;
 using UnityEditor;
+using UnityEditor.SceneManagement;
 using UnityEngine;
 
 [InitializeOnLoad]
@@ -28,25 +29,36 @@ internal static class UGUIBindingHierarchy
     {
         dirty = false;
         Badges.Clear();
-        var roots = new HashSet<GameObject>(Resources.FindObjectsOfTypeAll<BasePanel>()
-            .Where(panel => panel != null && panel.gameObject.scene.IsValid()).Select(panel => panel.gameObject));
-        foreach (string guid in AssetDatabase.FindAssets("t:UGUIScriptGeneratorBindings"))
+        var roots = new HashSet<GameObject>();
+
+        var stage = PrefabStageUtility.GetCurrentPrefabStage();
+        if (stage != null && stage.prefabContentsRoot != null &&
+            (stage.prefabContentsRoot.GetComponent<BasePanel>() != null ||
+             stage.prefabContentsRoot.GetComponent<UIBinderBase>() != null ||
+             stage.prefabContentsRoot.name.EndsWith("Panel")))
         {
-            var asset = AssetDatabase.LoadAssetAtPath<UGUIScriptGeneratorBindings>(AssetDatabase.GUIDToAssetPath(guid));
-            if (asset == null) continue;
-            var root = UGUIBindingAccess.ResolveRoot(asset);
-            if (root != null) roots.Add(root);
+            roots.Add(stage.prefabContentsRoot);
         }
+
+        foreach (var panel in Resources.FindObjectsOfTypeAll<BasePanel>())
+            if (panel != null && panel.gameObject.scene.IsValid() && !EditorUtility.IsPersistent(panel.gameObject))
+                roots.Add(panel.gameObject);
+
+        foreach (var binder in Resources.FindObjectsOfTypeAll<UIBinderBase>())
+            if (binder != null && binder.gameObject.scene.IsValid() && !EditorUtility.IsPersistent(binder.gameObject))
+                roots.Add(binder.gameObject);
+
         foreach (var root in roots)
         {
             var settings = UGUIBindingAccess.SettingsFor(root);
             if (settings == null) continue;
             foreach (var entry in settings.entries.Where(entry => entry.active))
             {
-                var target = UGUIBindingAccess.ResolveTarget(root, entry);
+                var target = UGUIBindingAccess.ResolveTarget(root, settings, entry);
                 if (target == null) continue;
                 string events = string.Join(", ", entry.events.Where(e => e.enabled).Select(e => e.eventName));
-                string tooltip = entry.fieldName + (events.Length > 0 ? "\n监听：" + events : "\n仅引用");
+                string tooltip = $"{entry.fieldName} ({entry.componentType})" +
+                    (events.Length > 0 ? "\n监听：" + events : "\n仅引用");
                 if (Badges.TryGetValue(target.GetInstanceID(), out var previous)) tooltip = previous + "\n" + tooltip;
                 Badges[target.GetInstanceID()] = tooltip;
             }

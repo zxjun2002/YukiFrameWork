@@ -37,7 +37,7 @@ namespace Yuki.Guide
                     return;
                 }
                 if (!DialogueManager.Instance || !DialogueManager.Instance.IsReady)
-                    throw new InvalidOperationException("独立对话系统 DialogueManager / PnlDialogue 尚未就绪。");
+                    throw new InvalidOperationException("独立对话系统 DialogueManager / DialoguePanel 尚未就绪。");
                 if (!dialogue && string.IsNullOrWhiteSpace(dialogueAddress?.Value))
                     throw new InvalidOperationException("引导对话节点缺少 DialogueContainer 或对话地址。");
 
