@@ -78,7 +78,9 @@ namespace Yuki.Editor.HotUpdate
             bool hasAot = false;
             if (Directory.Exists(HotUpdateSetup.AotDirectory))
             {
-                CopyFiles(HotUpdateSetup.AotDirectory, Path.Combine(archiveDir, AotBytesDirName), "*.bytes");
+                string aotDest = Path.Combine(archiveDir, AotBytesDirName);
+                CopyFiles(HotUpdateSetup.AotDirectory, aotDest, "*.bytes");
+                CopyFiles(HotUpdateSetup.AotDirectory, aotDest, "*.bytes.meta");
                 hasAot = true;
             }
 
@@ -119,6 +121,9 @@ namespace Yuki.Editor.HotUpdate
             if (Directory.Exists(aotBytesSrc))
             {
                 SyncFlatFiles(aotBytesSrc, HotUpdateSetup.AotDirectory, "*.bytes", deleteAssetsInUnity: true);
+                if (Directory.GetFiles(aotBytesSrc, "*.bytes.meta").Length > 0)
+                    CopyFiles(aotBytesSrc, HotUpdateSetup.AotDirectory, "*.bytes.meta");
+                AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
                 var settings = AddressableAssetSettingsDefaultObject.Settings;
                 if (settings != null)
                 {

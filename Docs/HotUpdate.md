@@ -92,3 +92,7 @@ EditMode 测试位于 `Assets/Tests/Editor/HotUpdateTests.cs`，覆盖程序集�
 Windows IL2CPP 已成功导出 Visual Studio 工程。直接生成并运行 `.exe` 的验证尚未完成：本机 Unity 未检测到可用的 Windows C++ 编译工具链。补齐构建环境后，还需执行上述 Player 端验证；Android、iOS 等平台也需要各自生成基线并在设备上验证。
 
 HybridCLRData、导出的 Code 目录及生成的 HybridCLR 文件属于平台构建产物，已加入忽略规则；干净检出后按上述步骤重新生成。
+
+## GitHub Actions 自动化打包
+
+项目已提供面向 Android 与 Windows IL2CPP 的无头 CLI 入口（`Assets/Editor/HotUpdate/HotUpdateBuildCLI.cs`）以及主包/热更双流水线（`.github/workflows/build-base.yml`、`.github/workflows/build-patch.yml`）。Secrets 配置与触发方式详见 [CI-GitHubActions.md](CI-GitHubActions.md)。

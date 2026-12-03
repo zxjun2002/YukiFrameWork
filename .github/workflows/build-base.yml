@@ -1,0 +1,483 @@
+name: Build Base Player (Android & Windows)
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: '目标热更环境（对应 HotUpdateEnvironmentConfig）'
+        type: choice
+        default: 'Dev'
+        options:
+          - Dev
+          - Release
+      version:
+        description: '主包版本号（留空则读取 ProjectSettings 中的 bundleVersion）'
+        type: string
+        default: ''
+      platform:
+        description: '构建目标平台'
+        type: choice
+        default: 'all'
+        options:
+          - all
+          - Android
+          - StandaloneWindows64
+      development:
+        description: '是否启用 Development Build'
+        type: boolean
+        default: false
+      android_arch:
+        description: 'Android 架构（arm64 编译更快，all 包含 ARMv7+ARM64）'
+        type: choice
+        default: 'arm64'
+        options:
+          - arm64
+          - all
+      android_aab:
+        description: 'Android 是否输出 AAB（默认输出 APK）'
+        type: boolean
+        default: false
+      publish_cdn:
+        description: '构建完成后自动推送远程资源至 GitHub Pages CDN'
+        type: boolean
+        default: true
+      save_baseline:
+        description: '将主包基线归档推送至 CDN 仓库的 hotupdate-baselines 分支（供后续云端打热更包）'
+        type: boolean
+        default: true
+      create_release:
+        description: '自动创建 GitHub Release 并附带安装包'
+        type: boolean
+        default: true
+
+env:
+  CDN_REPO: zxjun2002/yuki-hotupdate-cdn
+  CDN_BRANCH: main
+  BASELINE_BRANCH: hotupdate-baselines
+
+jobs:
+  plan:
+    name: Plan Build Matrix
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.set-plan.outputs.matrix }}
+      version: ${{ steps.set-plan.outputs.version }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve version and build matrix
+        id: set-plan
+        shell: bash
+        run: |
+          VERSION="${{ inputs.version }}"
+          if [ -z "$VERSION" ]; then
+            VERSION=$(grep -E '^\s*bundleVersion:' ProjectSettings/ProjectSettings.asset | head -n 1 | awk '{print $2}' | tr -d '\r')
+          fi
+          if [ -z "$VERSION" ]; then
+            echo "无法确定主包版本号，请在触发参数中填写 version。" >&2
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+          case "${{ inputs.platform }}" in
+            Android)
+              MATRIX='[{"target":"Android","cli_target":"Android","os":"ubuntu-latest","modules":""}]'
+              ;;
+            StandaloneWindows64)
+              MATRIX='[{"target":"StandaloneWindows64","cli_target":"Win64","os":"windows-latest","modules":"windows-il2cpp"}]'
+              ;;
+            *)
+              MATRIX='[{"target":"Android","cli_target":"Android","os":"ubuntu-latest","modules":""},{"target":"StandaloneWindows64","cli_target":"Win64","os":"windows-latest","modules":"windows-il2cpp"}]'
+              ;;
+          esac
+          echo "matrix=$MATRIX" >> "$GITHUB_OUTPUT"
+          echo "Resolved version=$VERSION, matrix=$MATRIX"
+
+  build:
+    name: Build Base (${{ matrix.target }})
+    needs: plan
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJson(needs.plan.outputs.matrix) }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          lfs: true
+
+      - name: Cache Unity Library
+        uses: actions/cache@v4
+        with:
+          path: Library
+          key: Library-${{ matrix.os }}-${{ matrix.target }}-${{ hashFiles('Packages/packages-lock.json', 'ProjectSettings/ProjectVersion.txt') }}
+          restore-keys: |
+            Library-${{ matrix.os }}-${{ matrix.target }}-
+
+      - name: Cache HybridCLR LocalIl2CppData
+        uses: actions/cache@v4
+        with:
+          path: |
+            HybridCLRData/LocalIl2CppData-*
+          key: HybridCLR-${{ matrix.os }}-${{ hashFiles('Packages/packages-lock.json', 'ProjectSettings/ProjectVersion.txt', 'ProjectSettings/HybridCLRSettings.asset') }}
+          restore-keys: |
+            HybridCLR-${{ matrix.os }}-
+
+      - name: Setup Unity Editor
+        id: unity-setup
+        uses: RageAgainstThePixel/unity-setup@v3
+        with:
+          version-file: ProjectSettings/ProjectVersion.txt
+          build-targets: ${{ matrix.target }}
+          modules: ${{ matrix.modules }}
+
+      - name: Detect Unity License Mode
+        id: license-mode
+        shell: bash
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
+        run: |
+          if [ -n "$UNITY_LICENSE" ]; then
+            echo "mode=ulf" >> "$GITHUB_OUTPUT"
+          elif [ -n "$UNITY_SERIAL" ]; then
+            echo "mode=professional" >> "$GITHUB_OUTPUT"
+          else
+            echo "mode=personal" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install Unity License (.ulf)
+        if: steps.license-mode.outputs.mode == 'ulf'
+        shell: bash
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            LIC_DIR="C:/ProgramData/Unity"
+          else
+            LIC_DIR="$HOME/.local/share/unity3d/Unity"
+          fi
+          mkdir -p "$LIC_DIR"
+          printf '%s' "$UNITY_LICENSE" > "$LIC_DIR/Unity_lic.ulf"
+          echo "Installed Unity_lic.ulf to $LIC_DIR"
+
+      - name: Activate Unity License (Credentials)
+        if: steps.license-mode.outputs.mode != 'ulf'
+        uses: RageAgainstThePixel/activate-unity-license@v3
+        with:
+          license: ${{ steps.license-mode.outputs.mode }}
+          username: ${{ secrets.UNITY_USERNAME }}
+          password: ${{ secrets.UNITY_PASSWORD }}
+          serial: ${{ secrets.UNITY_SERIAL }}
+
+      - name: Decode Optional Android Keystore
+        if: matrix.target == 'Android'
+        id: android-keystore
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            KEYSTORE_FILE="$RUNNER_TEMP/release.keystore"
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_FILE"
+            echo "path=$KEYSTORE_FILE" >> "$GITHUB_OUTPUT"
+            echo "Custom Android keystore decoded."
+          else
+            echo "path=" >> "$GITHUB_OUTPUT"
+            echo "No ANDROID_KEYSTORE_BASE64 secret configured; Unity debug keystore will be used."
+          fi
+
+      - name: Step 1/2 - Install HybridCLR & Generate Base Content
+        shell: bash
+        env:
+          UNITY_EDITOR: ${{ steps.unity-setup.outputs.unity-editor-path }}
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            PROJECT_PATH=$(cygpath -w "$PWD")
+            LOG_FILE=$(cygpath -w "$RUNNER_TEMP/unity-base-step1.log")
+          else
+            PROJECT_PATH="$PWD"
+            LOG_FILE="$RUNNER_TEMP/unity-base-step1.log"
+          fi
+
+          set +e
+          "$UNITY_EDITOR" \
+            -batchmode -nographics -quit \
+            -projectPath "$PROJECT_PATH" \
+            -buildTarget "${{ matrix.cli_target }}" \
+            -executeMethod Yuki.Editor.HotUpdate.HotUpdateBuildCLI.PrepareBaseBuild \
+            -hotEnv "${{ inputs.environment }}" \
+            -hotVersion "${{ needs.plan.outputs.version }}" \
+            -hotBuildCode "${{ github.run_number }}" \
+            -hotAndroidArch "${{ inputs.android_arch }}" \
+            -hotBuildAppBundle "${{ inputs.android_aab }}" \
+            -hotHybridClrSource github \
+            -logFile "$LOG_FILE"
+          EXIT_CODE=$?
+          set -e
+
+          echo "=== Unity Step 1 Log (tail 120 lines) ==="
+          tail -n 120 "$RUNNER_TEMP/unity-base-step1.log" || true
+          exit $EXIT_CODE
+
+      - name: Step 2/2 - Build Addressables, Archive Baseline & Build Player
+        shell: bash
+        env:
+          UNITY_EDITOR: ${{ steps.unity-setup.outputs.unity-editor-path }}
+          ANDROID_KEYSTORE_PATH: ${{ steps.android-keystore.outputs.path }}
+          ANDROID_KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
+          ANDROID_KEYALIAS_NAME: ${{ secrets.ANDROID_KEYALIAS_NAME }}
+          ANDROID_KEYALIAS_PASS: ${{ secrets.ANDROID_KEYALIAS_PASS }}
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            PROJECT_PATH=$(cygpath -w "$PWD")
+            LOG_FILE=$(cygpath -w "$RUNNER_TEMP/unity-base-step2.log")
+          else
+            PROJECT_PATH="$PWD"
+            LOG_FILE="$RUNNER_TEMP/unity-base-step2.log"
+          fi
+
+          set +e
+          "$UNITY_EDITOR" \
+            -batchmode -nographics -quit \
+            -projectPath "$PROJECT_PATH" \
+            -buildTarget "${{ matrix.cli_target }}" \
+            -executeMethod Yuki.Editor.HotUpdate.HotUpdateBuildCLI.FinishBaseBuild \
+            -hotEnv "${{ inputs.environment }}" \
+            -hotVersion "${{ needs.plan.outputs.version }}" \
+            -hotBuildCode "${{ github.run_number }}" \
+            -hotDevelopment "${{ inputs.development }}" \
+            -hotAndroidArch "${{ inputs.android_arch }}" \
+            -hotBuildAppBundle "${{ inputs.android_aab }}" \
+            -hotOutput "Builds/CI" \
+            -hotSummaryPath "Builds/ci_build_summary.json" \
+            -logFile "$LOG_FILE"
+          EXIT_CODE=$?
+          set -e
+
+          echo "=== Unity Step 2 Log (tail 120 lines) ==="
+          tail -n 120 "$RUNNER_TEMP/unity-base-step2.log" || true
+          exit $EXIT_CODE
+
+      - name: Stage Artifacts (Player, CDN Payload, Baseline Archive)
+        shell: bash
+        run: |
+          PYTHON_BIN="python3"
+          if ! python3 --version >/dev/null 2>&1; then
+            PYTHON_BIN="python"
+          fi
+          "$PYTHON_BIN" - <<'PY'
+          import json, os, shutil, zipfile
+
+          with open("Builds/ci_build_summary.json", "r", encoding="utf-8") as f:
+              summary = json.load(f)
+
+          print("Build Summary:", json.dumps(summary, indent=2, ensure_ascii=False))
+
+          # 1. Stage CDN payload
+          cdn_stage = "ci_stage/cdn"
+          os.makedirs(cdn_stage, exist_ok=True)
+          shutil.copy2("Builds/ci_build_summary.json", os.path.join(cdn_stage, "ci_build_summary.json"))
+          shutil.copytree(summary["remoteBuildDir"], os.path.join(cdn_stage, "remote"), dirs_exist_ok=True)
+
+          # 2. Stage baseline archive
+          base_stage = "ci_stage/baseline"
+          os.makedirs(base_stage, exist_ok=True)
+          shutil.copy2("Builds/ci_build_summary.json", os.path.join(base_stage, "ci_build_summary.json"))
+          shutil.copytree(summary["baselineArchiveDir"], os.path.join(base_stage, "baseline"), dirs_exist_ok=True)
+
+          # 3. Stage player package
+          player_stage = "ci_stage/player"
+          os.makedirs(player_stage, exist_ok=True)
+          target = summary["buildTarget"]
+          env_name = summary["environment"]
+          version = summary["version"]
+
+          if target == "Android":
+              src_file = summary["playerOutputPath"]
+              ext = os.path.splitext(src_file)[1]
+              dst_name = f"YukiFrameWork-{env_name}-Android-v{version}{ext}"
+              shutil.copy2(src_file, os.path.join(player_stage, dst_name))
+          else:
+              zip_path = os.path.join(player_stage, f"YukiFrameWork-{env_name}-{target}-v{version}.zip")
+              player_dir = summary["playerOutputDir"]
+              with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
+                  for root, _, files in os.walk(player_dir):
+                      for name in files:
+                          full = os.path.join(root, name)
+                          arc = os.path.relpath(full, player_dir)
+                          zf.write(full, arc)
+          PY
+
+      - name: Upload Unity Logs (Always)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: logs-base-${{ matrix.target }}
+          path: |
+            ${{ runner.temp }}/unity-base-step1.log
+            ${{ runner.temp }}/unity-base-step2.log
+          retention-days: 7
+          if-no-files-found: ignore
+
+      - name: Upload Player Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: player-${{ inputs.environment }}-${{ matrix.target }}-v${{ needs.plan.outputs.version }}
+          path: ci_stage/player
+          retention-days: 30
+
+      - name: Upload CDN Payload Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: cdn-payload-${{ matrix.target }}
+          path: ci_stage/cdn
+          retention-days: 7
+
+      - name: Upload Baseline Archive Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: baseline-${{ inputs.environment }}-${{ matrix.target }}-v${{ needs.plan.outputs.version }}
+          path: ci_stage/baseline
+          retention-days: 90
+
+  publish:
+    name: Publish CDN, Baselines & Release
+    needs: [plan, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download All Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Persist Baselines to CDN Repo Branch
+        if: inputs.save_baseline
+        shell: bash
+        env:
+          CDN_PUSH_TOKEN: ${{ secrets.CDN_PUSH_TOKEN }}
+        run: |
+          if [ -z "$CDN_PUSH_TOKEN" ]; then
+            echo "::warning::未配置 CDN_PUSH_TOKEN，跳过推送基线归档至远端分支（基线仍已保存在本次 Workflow Artifacts 中）。"
+            exit 0
+          fi
+
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          REPO_URL="https://x-access-token:${CDN_PUSH_TOKEN}@github.com/${CDN_REPO}.git"
+          WORK_DIR="$RUNNER_TEMP/baseline-repo"
+          rm -rf "$WORK_DIR"
+
+          if git ls-remote --exit-code --heads "$REPO_URL" "$BASELINE_BRANCH" >/dev/null 2>&1; then
+            git clone --depth 1 --branch "$BASELINE_BRANCH" "$REPO_URL" "$WORK_DIR"
+          else
+            mkdir -p "$WORK_DIR"
+            git -C "$WORK_DIR" init
+            git -C "$WORK_DIR" checkout --orphan "$BASELINE_BRANCH"
+            git -C "$WORK_DIR" remote add origin "$REPO_URL"
+          fi
+
+          python3 - <<'PY'
+          import glob, json, os, shutil
+
+          work_dir = os.path.join(os.environ["RUNNER_TEMP"], "baseline-repo")
+          for summary_path in glob.glob("artifacts/baseline-*/ci_build_summary.json"):
+              with open(summary_path, "r", encoding="utf-8") as f:
+                  s = json.load(f)
+              src = os.path.join(os.path.dirname(summary_path), "baseline")
+              dst = os.path.join(work_dir, s["environment"], s["buildTarget"], s["version"])
+              if os.path.exists(dst):
+                  shutil.rmtree(dst)
+              shutil.copytree(src, dst)
+              print(f"Staged baseline -> {s['environment']}/{s['buildTarget']}/{s['version']}")
+          PY
+
+          git -C "$WORK_DIR" add -A
+          if [ -z "$(git -C "$WORK_DIR" status --porcelain)" ]; then
+            echo "Baselines unchanged, skipping push."
+          else
+            git -C "$WORK_DIR" commit -m "baseline(${{ inputs.environment }}): v${{ needs.plan.outputs.version }} (${{ inputs.platform }})"
+            git -C "$WORK_DIR" push origin "HEAD:${BASELINE_BRANCH}"
+          fi
+
+      - name: Publish Remote Bundles to GitHub Pages CDN
+        if: inputs.publish_cdn
+        shell: bash
+        env:
+          CDN_PUSH_TOKEN: ${{ secrets.CDN_PUSH_TOKEN }}
+        run: |
+          if [ -z "$CDN_PUSH_TOKEN" ]; then
+            echo "::warning::未配置 CDN_PUSH_TOKEN，跳过推送至 GitHub Pages CDN。"
+            exit 0
+          fi
+
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          REPO_URL="https://x-access-token:${CDN_PUSH_TOKEN}@github.com/${CDN_REPO}.git"
+          WORK_DIR="$RUNNER_TEMP/cdn-repo"
+          rm -rf "$WORK_DIR"
+          git clone --depth 1 --branch "$CDN_BRANCH" "$REPO_URL" "$WORK_DIR"
+          touch "$WORK_DIR/.nojekyll"
+
+          python3 - <<'PY'
+          import glob, json, os, shutil
+
+          work_dir = os.path.join(os.environ["RUNNER_TEMP"], "cdn-repo")
+          for summary_path in glob.glob("artifacts/cdn-payload-*/ci_build_summary.json"):
+              with open(summary_path, "r", encoding="utf-8") as f:
+                  s = json.load(f)
+              src = os.path.join(os.path.dirname(summary_path), "remote")
+              dst = os.path.join(work_dir, s["relativeCdnDir"])
+              os.makedirs(dst, exist_ok=True)
+              # 增量覆盖，保留旧 catalog 引用的历史 bundle
+              shutil.copytree(src, dst, dirs_exist_ok=True)
+              print(f"Synced CDN payload -> {s['relativeCdnDir']} (Live: {s['cdnUrl']})")
+          PY
+
+          git -C "$WORK_DIR" add -A
+          if [ -z "$(git -C "$WORK_DIR" status --porcelain)" ]; then
+            echo "CDN payload unchanged, skipping push."
+          else
+            git -C "$WORK_DIR" commit -m "hotupdate(${{ inputs.environment }}): base v${{ needs.plan.outputs.version }} (${{ inputs.platform }})"
+            git -C "$WORK_DIR" push origin "HEAD:${CDN_BRANCH}"
+          fi
+
+      - name: Create GitHub Release
+        if: inputs.create_release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          TAG="v${{ needs.plan.outputs.version }}-${{ inputs.environment }}"
+          FILES=()
+          while IFS= read -r -d '' f; do
+            FILES+=("$f")
+          done < <(find artifacts/player-* -type f -print0)
+
+          if [ ${#FILES[@]} -eq 0 ]; then
+            echo "No player files found for release."
+            exit 1
+          fi
+
+          EXTRA_ARGS=()
+          if [ "${{ inputs.environment }}" != "Release" ]; then
+            EXTRA_ARGS+=(--prerelease)
+          fi
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${FILES[@]}" --clobber
+          else
+            gh release create "$TAG" "${FILES[@]}" \
+              --target "${{ github.sha }}" \
+              --title "Base Build $TAG" \
+              --notes "Automated base player build (Env: ${{ inputs.environment }}, Version: v${{ needs.plan.outputs.version }}, Platform: ${{ inputs.platform }})." \
+              "${EXTRA_ARGS[@]}"
+          fi

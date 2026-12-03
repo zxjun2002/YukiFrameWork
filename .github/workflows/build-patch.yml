@@ -1,0 +1,275 @@
+name: Build HotUpdate Patch (Android & Windows)
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: '目标热更环境（对应 HotUpdateEnvironmentConfig）'
+        type: choice
+        default: 'Dev'
+        options:
+          - Dev
+          - Release
+      version:
+        description: '目标主包版本号（必须与已归档的主包版本一致，如 0.2.0）'
+        type: string
+        required: true
+      platform:
+        description: '构建目标平台'
+        type: choice
+        default: 'all'
+        options:
+          - all
+          - Android
+          - StandaloneWindows64
+      compile_dlls:
+        description: '编译并校验补丁 DLL 是否兼容主包 AOT 基线'
+        type: boolean
+        default: true
+      publish_cdn:
+        description: '构建完成后自动推送补丁至 GitHub Pages CDN'
+        type: boolean
+        default: true
+
+env:
+  CDN_REPO: zxjun2002/yuki-hotupdate-cdn
+  CDN_BRANCH: main
+  BASELINE_BRANCH: hotupdate-baselines
+
+jobs:
+  plan:
+    name: Plan Patch Matrix
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.set-plan.outputs.matrix }}
+    steps:
+      - name: Build platform matrix
+        id: set-plan
+        shell: bash
+        run: |
+          case "${{ inputs.platform }}" in
+            Android)
+              MATRIX='[{"target":"Android","cli_target":"Android","os":"ubuntu-latest","modules":""}]'
+              ;;
+            StandaloneWindows64)
+              MATRIX='[{"target":"StandaloneWindows64","cli_target":"Win64","os":"windows-latest","modules":"windows-il2cpp"}]'
+              ;;
+            *)
+              MATRIX='[{"target":"Android","cli_target":"Android","os":"ubuntu-latest","modules":""},{"target":"StandaloneWindows64","cli_target":"Win64","os":"windows-latest","modules":"windows-il2cpp"}]'
+              ;;
+          esac
+          echo "matrix=$MATRIX" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build Patch (${{ matrix.target }})
+    needs: plan
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJson(needs.plan.outputs.matrix) }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          lfs: true
+
+      - name: Checkout Archived Baselines
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.CDN_REPO }}
+          ref: ${{ env.BASELINE_BRANCH }}
+          token: ${{ secrets.CDN_PUSH_TOKEN || github.token }}
+          path: .ci-baselines
+          sparse-checkout: |
+            ${{ inputs.environment }}/${{ matrix.target }}/${{ inputs.version }}
+          sparse-checkout-cone-mode: true
+
+      - name: Verify Baseline Exists
+        shell: bash
+        run: |
+          BASELINE_DIR=".ci-baselines/${{ inputs.environment }}/${{ matrix.target }}/${{ inputs.version }}"
+          if [ ! -f "$BASELINE_DIR/addressables_content_state.bin" ]; then
+            echo "::error::未在 ${CDN_REPO}@${BASELINE_BRANCH} 中找到基线：$BASELINE_DIR/addressables_content_state.bin，请先运行 Build Base Player 并开启 save_baseline。"
+            exit 1
+          fi
+          ls -la "$BASELINE_DIR"
+
+      - name: Cache Unity Library
+        uses: actions/cache@v4
+        with:
+          path: Library
+          key: Library-${{ matrix.os }}-${{ matrix.target }}-${{ hashFiles('Packages/packages-lock.json', 'ProjectSettings/ProjectVersion.txt') }}
+          restore-keys: |
+            Library-${{ matrix.os }}-${{ matrix.target }}-
+
+      - name: Setup Unity Editor
+        id: unity-setup
+        uses: RageAgainstThePixel/unity-setup@v3
+        with:
+          version-file: ProjectSettings/ProjectVersion.txt
+          build-targets: ${{ matrix.target }}
+          modules: ${{ matrix.modules }}
+
+      - name: Detect Unity License Mode
+        id: license-mode
+        shell: bash
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
+        run: |
+          if [ -n "$UNITY_LICENSE" ]; then
+            echo "mode=ulf" >> "$GITHUB_OUTPUT"
+          elif [ -n "$UNITY_SERIAL" ]; then
+            echo "mode=professional" >> "$GITHUB_OUTPUT"
+          else
+            echo "mode=personal" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install Unity License (.ulf)
+        if: steps.license-mode.outputs.mode == 'ulf'
+        shell: bash
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            LIC_DIR="C:/ProgramData/Unity"
+          else
+            LIC_DIR="$HOME/.local/share/unity3d/Unity"
+          fi
+          mkdir -p "$LIC_DIR"
+          printf '%s' "$UNITY_LICENSE" > "$LIC_DIR/Unity_lic.ulf"
+
+      - name: Activate Unity License (Credentials)
+        if: steps.license-mode.outputs.mode != 'ulf'
+        uses: RageAgainstThePixel/activate-unity-license@v3
+        with:
+          license: ${{ steps.license-mode.outputs.mode }}
+          username: ${{ secrets.UNITY_USERNAME }}
+          password: ${{ secrets.UNITY_PASSWORD }}
+          serial: ${{ secrets.UNITY_SERIAL }}
+
+      - name: Build HotUpdate Patch
+        shell: bash
+        env:
+          UNITY_EDITOR: ${{ steps.unity-setup.outputs.unity-editor-path }}
+        run: |
+          BASELINE_REL=".ci-baselines/${{ inputs.environment }}/${{ matrix.target }}/${{ inputs.version }}"
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            PROJECT_PATH=$(cygpath -w "$PWD")
+            BASELINE_PATH=$(cygpath -w "$PWD/$BASELINE_REL")
+            LOG_FILE=$(cygpath -w "$RUNNER_TEMP/unity-patch.log")
+          else
+            PROJECT_PATH="$PWD"
+            BASELINE_PATH="$PWD/$BASELINE_REL"
+            LOG_FILE="$RUNNER_TEMP/unity-patch.log"
+          fi
+
+          set +e
+          "$UNITY_EDITOR" \
+            -batchmode -nographics -quit \
+            -projectPath "$PROJECT_PATH" \
+            -buildTarget "${{ matrix.cli_target }}" \
+            -executeMethod Yuki.Editor.HotUpdate.HotUpdateBuildCLI.BuildPatch \
+            -hotEnv "${{ inputs.environment }}" \
+            -hotVersion "${{ inputs.version }}" \
+            -hotBaselineDir "$BASELINE_PATH" \
+            -hotCompileDlls "${{ inputs.compile_dlls }}" \
+            -hotSummaryPath "Builds/ci_build_summary.json" \
+            -logFile "$LOG_FILE"
+          EXIT_CODE=$?
+          set -e
+
+          echo "=== Unity Patch Log (tail 120 lines) ==="
+          tail -n 120 "$RUNNER_TEMP/unity-patch.log" || true
+          exit $EXIT_CODE
+
+      - name: Stage CDN Patch Payload
+        shell: bash
+        run: |
+          PYTHON_BIN="python3"
+          if ! python3 --version >/dev/null 2>&1; then
+            PYTHON_BIN="python"
+          fi
+          "$PYTHON_BIN" - <<'PY'
+          import json, os, shutil
+
+          with open("Builds/ci_build_summary.json", "r", encoding="utf-8") as f:
+              summary = json.load(f)
+
+          print("Patch Summary:", json.dumps(summary, indent=2, ensure_ascii=False))
+
+          cdn_stage = "ci_stage/cdn"
+          os.makedirs(cdn_stage, exist_ok=True)
+          shutil.copy2("Builds/ci_build_summary.json", os.path.join(cdn_stage, "ci_build_summary.json"))
+          shutil.copytree(summary["remoteBuildDir"], os.path.join(cdn_stage, "remote"), dirs_exist_ok=True)
+          PY
+
+      - name: Upload Unity Log (Always)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: logs-patch-${{ matrix.target }}
+          path: ${{ runner.temp }}/unity-patch.log
+          retention-days: 7
+          if-no-files-found: ignore
+
+      - name: Upload Patch CDN Payload Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: cdn-payload-${{ matrix.target }}
+          path: ci_stage/cdn
+          retention-days: 14
+
+  publish:
+    name: Publish Patch to GitHub Pages CDN
+    needs: [plan, build]
+    if: inputs.publish_cdn
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download Patch Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Push Patch Bundles to GitHub Pages CDN
+        shell: bash
+        env:
+          CDN_PUSH_TOKEN: ${{ secrets.CDN_PUSH_TOKEN }}
+        run: |
+          if [ -z "$CDN_PUSH_TOKEN" ]; then
+            echo "::warning::未配置 CDN_PUSH_TOKEN，跳过推送至 GitHub Pages CDN（补丁产物已保存在本次 Workflow Artifacts 中）。"
+            exit 0
+          fi
+
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          REPO_URL="https://x-access-token:${CDN_PUSH_TOKEN}@github.com/${CDN_REPO}.git"
+          WORK_DIR="$RUNNER_TEMP/cdn-repo"
+          rm -rf "$WORK_DIR"
+          git clone --depth 1 --branch "$CDN_BRANCH" "$REPO_URL" "$WORK_DIR"
+          touch "$WORK_DIR/.nojekyll"
+
+          python3 - <<'PY'
+          import glob, json, os, shutil
+
+          work_dir = os.path.join(os.environ["RUNNER_TEMP"], "cdn-repo")
+          for summary_path in glob.glob("artifacts/cdn-payload-*/ci_build_summary.json"):
+              with open(summary_path, "r", encoding="utf-8") as f:
+                  s = json.load(f)
+              src = os.path.join(os.path.dirname(summary_path), "remote")
+              dst = os.path.join(work_dir, s["relativeCdnDir"])
+              os.makedirs(dst, exist_ok=True)
+              shutil.copytree(src, dst, dirs_exist_ok=True)
+              print(f"Synced Patch CDN payload -> {s['relativeCdnDir']} (Live: {s['cdnUrl']})")
+          PY
+
+          git -C "$WORK_DIR" add -A
+          if [ -z "$(git -C "$WORK_DIR" status --porcelain)" ]; then
+            echo "CDN patch payload unchanged, skipping push."
+          else
+            git -C "$WORK_DIR" commit -m "hotupdate(${{ inputs.environment }}): patch v${{ inputs.version }} (${{ inputs.platform }})"
+            git -C "$WORK_DIR" push origin "HEAD:${CDN_BRANCH}"
+          fi
