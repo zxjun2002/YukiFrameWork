@@ -25,11 +25,17 @@ namespace Yuki.Guide
         private GuideMode mode;
 
         [SerializeReference]
-        [LabelText("执行条件"), ListDrawerSettings(OnBeginListElementGUI = nameof(DrawBeforeConditionDesc))]
+        [LabelText("执行条件")]
+#if UNITY_EDITOR
+        [ListDrawerSettings(OnBeginListElementGUI = nameof(DrawBeforeConditionDesc))]
+#endif
         private List<ICondition> beforeConditions = new();
 
         [SerializeReference]
-        [LabelText("运行时条件"), ListDrawerSettings(OnBeginListElementGUI = nameof(DrawRuntimeConditionDesc))]
+        [LabelText("运行时条件")]
+#if UNITY_EDITOR
+        [ListDrawerSettings(OnBeginListElementGUI = nameof(DrawRuntimeConditionDesc))]
+#endif
         private List<ICondition> runtimeConditions = new();
 
         public string TutorialKey => name;
